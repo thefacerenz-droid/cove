@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="cove" x1="10" y1="14" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9b8cff" />
+      <stop offset="0.55" stop-color="#5fe1f0" />
+      <stop offset="1" stop-color="#8ef0c7" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#0a0d14" />
+  <path
+    d="M11 39c6.5-11 13-11 19.5 0S43.5 50 53 37"
+    fill="none"
+    stroke="url(#cove)"
+    stroke-width="5.5"
+    stroke-linecap="round"
+  />
+  <circle cx="47.5" cy="19.5" r="4" fill="url(#cove)" />
+</svg>
