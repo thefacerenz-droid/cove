@@ -2,297 +2,168 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Cove — browse freely</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Cove</title>
     <meta
       name="description"
-      content="Cove opens any website through its own proxy. Paste a link, go anywhere."
+      content="Cove opens any website through its own tunnel. Paste a link, go anywhere."
     />
-    <meta name="theme-color" content="#06070c" />
+    <meta name="theme-color" content="#0b0b0c" />
     <link id="favicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/style.css?v=24" />
+    <link rel="stylesheet" href="/style.css?v=34" />
   </head>
 
   <body>
-    <div class="scene" aria-hidden="true">
-      <div class="orb orb-a"></div>
-      <div class="orb orb-b"></div>
-      <div class="orb orb-c"></div>
-      <div class="grid"></div>
-      <div class="grain"></div>
-    </div>
+    <div class="shell">
+      <header class="titlebar">
+        <a class="mark" href="/" title="Cove" aria-label="Cove">
+          <img src="/favicon.svg" width="20" height="20" alt="" />
+        </a>
 
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Cove home">
-        <img src="/favicon.svg" width="26" height="26" alt="" />
-        <span>cove</span>
-      </a>
+        <div class="tabstrip" id="tabstrip" role="tablist" aria-label="Open tabs"></div>
 
-      <div class="topbar-right">
-        <div id="status" class="status" data-state="connecting">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="status-text">connecting</span>
-        </div>
-
-        <button
-          id="cloak-toggle"
-          class="icon-btn"
-          type="button"
-          title="Cloak this tab as Classes"
-          aria-pressed="false"
-          aria-label="Cloak this tab as Classes"
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.7"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M10.7 5.1A11 11 0 0 1 12 5c7 0 10 7 10 7a17 17 0 0 1-2.2 3.1" />
-            <path d="M6.6 6.6A16.7 16.7 0 0 0 2 12s3 7 10 7a10.9 10.9 0 0 0 5.4-1.4" />
-            <path d="M14.1 14.1a3 3 0 0 1-4.2-4.2" />
-            <path d="m2 2 20 20" />
+        <button id="new-tab" class="tab-new" type="button" title="New tab" aria-label="New tab">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
-      </div>
-    </header>
 
-    <main>
-      <section class="hero">
-        <p class="eyebrow"><span class="eyebrow-dash" aria-hidden="true"></span> private web tunnel</p>
-
-        <h1>Go <span class="grad">anywhere.</span></h1>
-
-        <p class="lede">
-          Paste any link and Cove opens it through its own tunnel — scripts, logins,
-          video, all of it. Nothing filtered. Nothing kept.
-        </p>
-
-        <form id="open-form" class="search" autocomplete="off" novalidate>
-          <span class="search-globe" aria-hidden="true">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M3 12h18" />
-              <path
-                d="M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"
-              />
-            </svg>
+        <div class="titlebar-right">
+          <span id="status" class="status" data-state="connecting" title="Connection">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">connecting</span>
           </span>
 
-          <label class="sr-only" for="url-input">Website address or search</label>
+          <button
+            id="cloak-toggle"
+            class="icon-btn"
+            type="button"
+            title="Cloak this tab"
+            aria-pressed="false"
+            aria-label="Cloak this tab"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.7 5.1A11 11 0 0 1 12 5c7 0 10 7 10 7a17 17 0 0 1-2.2 3.1" />
+              <path d="M6.6 6.6A16.7 16.7 0 0 0 2 12s3 7 10 7a10.9 10.9 0 0 0 5.4-1.4" />
+              <path d="M14.1 14.1a3 3 0 0 1-4.2-4.2" />
+              <path d="m2 2 20 20" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="nav">
+          <button id="nav-back" class="icon-btn" type="button" title="Back" aria-label="Back">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 12H5" />
+              <path d="m11 18-6-6 6-6" />
+            </svg>
+          </button>
+          <button id="nav-forward" class="icon-btn" type="button" title="Forward" aria-label="Forward">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          </button>
+          <button id="nav-reload" class="icon-btn" type="button" title="Reload" aria-label="Reload">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+              <path d="M21 4v5h-5" />
+            </svg>
+          </button>
+          <button id="nav-home" class="icon-btn" type="button" title="New tab page" aria-label="New tab page">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 10.5 12 4l8 6.5" />
+              <path d="M6 9.5V20h12V9.5" />
+            </svg>
+          </button>
+        </div>
+
+        <form id="open-form" class="address" autocomplete="off" novalidate>
+          <span class="address-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 14a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 1 0-6.4-6.4L11.4 6" />
+              <path d="M14 10a4.5 4.5 0 0 0-6.4 0L5 12.6a4.5 4.5 0 1 0 6.4 6.4l1.2-1.2" />
+            </svg>
+          </span>
+          <label class="sr-only" for="url-input">Address</label>
           <input
             id="url-input"
             name="url"
             type="text"
             inputmode="url"
             spellcheck="false"
-            placeholder="paste a link or search the web"
+            autocomplete="off"
+            placeholder="search or enter address"
           />
-
-          <button id="open-btn" type="submit">
-            <span class="btn-label">Open</span>
-            <svg
-              class="btn-arrow"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
+          <button id="open-btn" class="go" type="submit" title="Go" aria-label="Go">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M5 12h14" />
               <path d="m13 6 6 6-6 6" />
             </svg>
-            <span class="spinner" aria-hidden="true"></span>
           </button>
         </form>
-
-        <div id="notice" class="notice" role="status" aria-live="polite"></div>
-
-        <div class="quick" aria-label="Quick links">
-          <span class="quick-label">quick open</span>
-          <button class="chip" type="button" data-url="https://www.youtube.com">YouTube</button>
-          <button class="chip" type="button" data-url="https://www.reddit.com">Reddit</button>
-          <button class="chip" type="button" data-url="https://www.coolmathgames.com">
-            Coolmath Games
-          </button>
-          <button class="chip" type="button" data-url="https://en.wikipedia.org">Wikipedia</button>
-          <button class="chip" type="button" data-url="https://www.twitch.tv">Twitch</button>
-          <button class="chip" type="button" data-url="https://open.spotify.com">Spotify</button>
-        </div>
-      </section>
-
-      <section class="features" aria-label="What Cove does">
-        <article class="feature">
-          <div class="feature-icon">
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="m12 3 9 5-9 5-9-5 9-5z" />
-              <path d="m3 13 9 5 9-5" />
-              <path d="m3 17 9 5 9-5" />
-            </svg>
-          </div>
-          <h2>The whole site, not a copy</h2>
-          <p>
-            Requests are rewritten on the fly, so scripts, styles, cookies and logins all
-            survive the trip.
-          </p>
-        </article>
-
-        <article class="feature">
-          <div class="feature-icon">
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 3 5 6v5c0 4.4 2.9 8.4 7 9.7 4.1-1.3 7-5.3 7-9.7V6l-7-3z" />
-              <path d="m9 12 2 2 4-4" />
-            </svg>
-          </div>
-          <h2>Nothing kept</h2>
-          <p>
-            No account, no browsing history on the server. Cookies live in your browser and
-            nowhere else.
-          </p>
-        </article>
-
-        <article class="feature">
-          <div class="feature-icon">
-            <svg
-              width="19"
-              height="19"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 4c-4 0-7 3-7 6 0 4 5 7 7 9 2-2 7-5 7-9 0-3-3-6-7-6z" />
-              <path d="M9 10h6" />
-              <path d="M9 14h6" />
-            </svg>
-          </div>
-          <h2>Looks like nothing</h2>
-          <p>
-            One tap turns the tab into a plain “Classes” page. Handy when someone walks past
-            the screen.
-          </p>
-        </article>
-      </section>
-    </main>
-
-    <footer class="footer">
-      <span>Cove · stay curious.</span>
-      <span>
-        powered by
-        <a
-          href="https://github.com/titaniumnetwork-dev/Ultraviolet"
-          target="_blank"
-          rel="noreferrer"
-          >Ultraviolet</a
-        >
-      </span>
-    </footer>
-
-    <div id="stage" class="stage" hidden>
-      <div class="stage-bar">
-        <button id="stage-back" class="stage-icon" type="button" title="Back" aria-label="Back">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M19 12H5" />
-            <path d="m11 18-6-6 6-6" />
-          </svg>
-        </button>
-
-        <button id="stage-home" class="stage-home" type="button" title="Back to Cove">
-          <img src="/favicon.svg" width="18" height="18" alt="" />
-          <span>cove</span>
-        </button>
-
-        <button
-          id="stage-reload"
-          class="stage-icon"
-          type="button"
-          title="Reload"
-          aria-label="Reload"
-        >
-          <svg
-            width="17"
-            height="17"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M21 12a9 9 0 1 1-2.6-6.4" />
-            <path d="M21 4v5h-5" />
-          </svg>
-        </button>
-
-        <span id="stage-title" class="stage-title">loading…</span>
-        <span class="stage-note">keep this tab open</span>
       </div>
 
-      <iframe
-        id="stage-frame"
-        class="stage-frame"
-        title="Cove browser"
-        allow="clipboard-write; fullscreen; autoplay; encrypted-media; picture-in-picture"
-        allowfullscreen
-      ></iframe>
+      <div class="loadbar" id="loadbar" aria-hidden="true"></div>
+
+      <div class="viewport">
+        <section class="newtab" id="newtab">
+          <div class="newtab-inner">
+            <p class="kicker">cove / new tab</p>
+            <h1>Where to?</h1>
+            <p class="sub">Paste a link. It loads through the tunnel, whole site intact.</p>
+
+            <form id="newtab-form" class="address address-lg" autocomplete="off" novalidate>
+              <span class="address-mark" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18" />
+                  <path d="M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" />
+                </svg>
+              </span>
+              <label class="sr-only" for="newtab-input">Website address or search</label>
+              <input
+                id="newtab-input"
+                name="url"
+                type="text"
+                inputmode="url"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="paste a link or type a search"
+              />
+              <button class="go go-wide" type="submit">Open</button>
+            </form>
+
+            <div class="shortcuts" aria-label="Shortcuts">
+              <span class="shortcuts-label">go to</span>
+              <button type="button" data-url="https://www.youtube.com">youtube</button>
+              <button type="button" data-url="https://www.reddit.com">reddit</button>
+              <button type="button" data-url="https://www.twitch.tv">twitch</button>
+              <button type="button" data-url="https://en.wikipedia.org">wikipedia</button>
+              <button type="button" data-url="https://open.spotify.com">spotify</button>
+              <button type="button" data-url="https://www.coolmathgames.com">coolmath</button>
+            </div>
+
+            <ul class="tips">
+              <li><kbd>ctrl</kbd><kbd>t</kbd> new tab</li>
+              <li><kbd>ctrl</kbd><kbd>l</kbd> address bar</li>
+              <li><kbd>ctrl</kbd><kbd>w</kbd> close tab</li>
+              <li><kbd>esc</kbd> jump to bar</li>
+            </ul>
+          </div>
+        </section>
+
+        <div class="frames" id="frames"></div>
+      </div>
     </div>
 
-    <script src="/baremux/index.js?v=24"></script>
-    <script src="/uv/uv.bundle.js?v=24"></script>
-    <script src="/uv/uv.config.js?v=24"></script>
-    <script src="/muxhost.js?v=24"></script>
-    <script src="/app.js?v=28"></script>
+    <div id="notice" class="toast" role="status" aria-live="polite"></div>
+
+    <script src="/baremux/index.js?v=34"></script>
+    <script src="/uv/uv.config.js?v=33"></script>
+    <script src="/muxhost.js?v=33"></script>
+    <script src="/app.js?v=35"></script>
   </body>
 </html>

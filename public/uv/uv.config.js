@@ -1,11 +1,39 @@
-/* Cove - Ultraviolet client config. Paths are absolute on purpose. */
-self.__uv$config = {
-  prefix: "/service/",
-  encodeUrl: Ultraviolet.codec.xor.encode,
-  decodeUrl: Ultraviolet.codec.xor.decode,
-  handler: "/uv/uv.handler.js?v=24",
-  client: "/uv/uv.client.js?v=24",
-  bundle: "/uv/uv.bundle.js?v=24",
-  config: "/uv/uv.config.js?v=24",
-  sw: "/uv/uv.sw.js?v=24",
-};
+/* Cove - Ultraviolet client config. Paths are absolute on purpose.
+ *
+ * The xor codec is inlined so the landing page does not have to download the
+ * whole ultraviolet bundle just to encode a link. The service worker still
+ * imports the bundle for UVServiceWorker.
+ */
+(function () {
+  const xor = {
+    encode(value) {
+      if (!value) return value;
+      let out = "";
+      for (let i = 0; i < value.length; i++) {
+        out += i % 2 ? String.fromCharCode(value.charCodeAt(i) ^ 2) : value[i];
+      }
+      return encodeURIComponent(out);
+    },
+    decode(value) {
+      if (!value) return value;
+      const [path, ...search] = value.split("?");
+      const plain = decodeURIComponent(path);
+      let out = "";
+      for (let i = 0; i < plain.length; i++) {
+        out += i % 2 ? String.fromCharCode(plain.charCodeAt(i) ^ 2) : plain[i];
+      }
+      return out + (search.length ? "?" + search.join("?") : "");
+    },
+  };
+
+  self.__uv$config = {
+    prefix: "/cove/",
+    encodeUrl: xor.encode,
+    decodeUrl: xor.decode,
+    handler: "/uv/uv.handler.js?v=33",
+    client: "/uv/uv.client.js?v=33",
+    bundle: "/uv/uv.bundle.js?v=33",
+    config: "/uv/uv.config.js?v=33",
+    sw: "/uv/uv.sw.js?v=33",
+  };
+})();

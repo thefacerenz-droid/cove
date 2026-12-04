@@ -16,6 +16,7 @@
     "@mercuryworkshop/epoxy-transport": "2.1.28",
     "@mercuryworkshop/wisp-js": "^0.5.4",
     "@titaniumnetwork-dev/ultraviolet": "^3.2.10",
+    "compression": "^1.8.2",
     "express": "^5.3.0",
     "ws": "^8.19.0"
   }

@@ -14,9 +14,9 @@
 
   if (window.top !== window) return;
 
-  var FRAME = "/?frame=1&v=24";
-  var PING = "/service/hvtrs8%2F-ezaopne%2Ccmm-fcvkcmn%2Ciao";
-  var BEAT_MS = 15000;
+  var FRAME = "/?frame=1&v=33";
+  var PING = "/cove/hvtrs8%2F-ezaopne%2Ccmm-fcvkcmn%2Ciao";
+  var BEAT_MS = 45000;
 
   var proxied = false;
   try {
@@ -27,7 +27,7 @@
 
   if (!proxied) {
     try {
-      proxied = location.pathname.indexOf("/service/") === 0;
+      proxied = location.pathname.indexOf("/cove/") === 0;
     } catch (e) {
       proxied = false;
     }
