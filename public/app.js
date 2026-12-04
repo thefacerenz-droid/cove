@@ -21,7 +21,13 @@ const els = {
   stageReload: document.getElementById("stage-reload"),
 };
 
-const connection = new BareMux.BareMuxConnection("/baremux/worker.js");
+const connection = (() => {
+  try {
+    return new BareMux.BareMuxConnection("/baremux/worker.js");
+  } catch {
+    return null;
+  }
+})();
 
 let booting = null;
 let ready = false;
@@ -51,6 +57,11 @@ async function boot() {
   if (!("serviceWorker" in navigator)) {
     setStatus("offline", "unsupported");
     throw new Error("This browser blocks service workers, so the proxy cannot run.");
+  }
+
+  if (!connection) {
+    setStatus("offline", "update browser");
+    throw new Error("This browser is missing SharedWorker. Update iOS or use a newer browser.");
   }
 
   if (!window.isSecureContext) {
@@ -100,7 +111,7 @@ async function beat() {
     });
   } catch {
     try {
-      await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
+      if (connection) await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
     } catch {
       /* wisp offline — the next tick retries */
     }
