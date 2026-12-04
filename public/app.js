@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_PATH = "/sw.js?v=24";
+const SW_PATH = "/sw.js?v=28";
 const TRANSPORT = "/epoxy/index.mjs";
 const WISP_PATH = "/wisp/";
 
