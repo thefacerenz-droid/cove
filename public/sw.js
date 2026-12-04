@@ -1,6 +1,6 @@
-/* Cove — root service worker. Intercepts /service/ traffic via Ultraviolet. */
-importScripts("/uv/uv.bundle.js");
-importScripts("/uv/uv.config.js");
+/* Cove - root service worker. Only /service/ traffic is intercepted. */
+importScripts("/uv/uv.bundle.js?v=24");
+importScripts("/uv/uv.config.js?v=24");
 importScripts(__uv$config.sw);
 
 const uv = new UVServiceWorker();
@@ -14,10 +14,17 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (uv.route(event)) {
-    event.respondWith(uv.fetch(event));
+  if (!uv.route(event)) {
     return;
   }
 
-  event.respondWith(fetch(event.request));
+  event.respondWith(
+    uv.fetch(event).catch((error) => {
+      console.error("[cove] proxy error", error);
+      return new Response("cove: " + String(error), {
+        status: 502,
+        headers: { "content-type": "text/plain" },
+      });
+    }),
+  );
 });

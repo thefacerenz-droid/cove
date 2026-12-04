@@ -26,11 +26,12 @@ time and starts the server. `npm run dev` does the same with auto-restart on fil
 
 ## Put it online
 
-Any host that runs a Node process works (Render, Railway, Fly.io, a VPS). The site must be
+Any host that runs a Node process works (a VPS, Railway, Fly.io). The site must be
 served over **HTTPS** — browsers only allow the service worker that powers the proxy on
-secure origins. `localhost` is the one exception.
+secure origins. `localhost` is the one exception. Free tiers often throttle or block
+proxy traffic, so a small VPS is the reliable option.
 
-### Render (free tier works)
+### Render
 
 1. Push this folder to a GitHub repo.
 2. On Render: **New → Web Service**, connect the repo.
@@ -52,7 +53,7 @@ A `Dockerfile` is included if the platform prefers containers.
 browser ── service worker (/sw.js)
               │  rewrites every request under /service/
               ▼
-        bare-mux + epoxy  ── wisp WebSocket (/wisp/) ──►  wisp-server-node
+        bare-mux + epoxy  ── wisp WebSocket (/wisp/) ──►  @mercuryworkshop/wisp-js
                                                               │
                                                               ▼
                                                         target website
@@ -61,21 +62,29 @@ browser ── service worker (/sw.js)
 - `server.js` serves the app, Ultraviolet's client files, and the Wisp server.
 - `public/sw.js` registers the Ultraviolet service worker at site scope.
 - `public/uv/uv.config.js` wires the service worker to the vendor files.
-- `public/app.js` starts the proxy client, sets the transport, and handles the URL bar.
+- `public/app.js` starts the proxy client, sets the transport, and runs the browser bar.
+- `public/muxhost.js` keeps the transport alive inside proxied pages.
+
+The proxied site loads in a frame under the landing page, and the landing page never
+navigates. The service worker asks an open window for its transport port on every request;
+this page answers for the whole session, so reloads and link clicks inside the frame keep
+working. No popups, no second tab to babysit.
 
 ## Files
 
 ```
 server.js              express app + wisp upgrade handler
-public/index.html      landing page
+public/index.html      landing page + browser frame
 public/style.css       styling
-public/app.js          search bar, transport, cloak
+public/app.js          search bar, transport, stage, cloak
+public/muxhost.js      transport host for proxied pages
 public/sw.js           root service worker
 public/uv/uv.config.js ultraviolet config
 public/favicon.svg     mark
 public/cloak.svg       cloak icon
 Dockerfile
 start.bat              one-click start for Windows
+tunnel.bat             start + cloudflared quick tunnel
 ```
 
 ## Notes and limits
@@ -84,6 +93,7 @@ start.bat              one-click start for Windows
 - A few sites block known proxy hosts, and some show a CAPTCHA on first load.
 - If the first click lands on a blank page, refresh once: the service worker may still be
   installing.
+- Keep the Cove tab open while you browse. The frame inside it is the live connection.
 - The server keeps no logs or history. Cookies are stored in your browser by the service
   worker so logins survive page loads.
 - Run `npm update` now and then. The proxy internals change often as sites update.

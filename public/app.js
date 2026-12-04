@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_PATH = "/sw.js";
+const SW_PATH = "/sw.js?v=24";
 const TRANSPORT = "/epoxy/index.mjs";
 const WISP_PATH = "/wisp/";
 
@@ -13,11 +13,18 @@ const els = {
   statusText: document.getElementById("status-text"),
   cloak: document.getElementById("cloak-toggle"),
   favicon: document.getElementById("favicon"),
+  stage: document.getElementById("stage"),
+  stageFrame: document.getElementById("stage-frame"),
+  stageTitle: document.getElementById("stage-title"),
+  stageHome: document.getElementById("stage-home"),
+  stageBack: document.getElementById("stage-back"),
+  stageReload: document.getElementById("stage-reload"),
 };
 
 const connection = new BareMux.BareMuxConnection("/baremux/worker.js");
 
 let booting = null;
+let ready = false;
 
 function wispUrl() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -66,6 +73,40 @@ async function boot() {
   }
 
   setStatus("online", "proxy online");
+  ready = true;
+  startKeepalive();
+}
+
+/*
+ * Cloudflare closes WebSockets that carry no traffic for ~100 seconds, and the
+ * Wisp mux rides one socket. A tiny proxied fetch every 30s keeps frames moving
+ * so a page opened after a pause doesn't hit a dead mux.
+ */
+let keepalive = null;
+
+function startKeepalive() {
+  if (keepalive) return;
+  keepalive = setInterval(beat, 15000);
+}
+
+async function beat() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+
+  try {
+    await fetch(__uv$config.prefix + __uv$config.encodeUrl("https://example.com/favicon.ico"), {
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+  } catch {
+    try {
+      await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
+    } catch {
+      /* wisp offline — the next tick retries */
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function ensureReady() {
@@ -97,9 +138,86 @@ function resolveTarget(raw) {
   return `https://www.bing.com/search?q=${encodeURIComponent(value)}`;
 }
 
+/*
+ * The proxied site loads in a frame inside this page, and this page never
+ * navigates. That matters: the service worker asks an open window for its
+ * transport port on every request, and this document keeps answering for the
+ * whole session. Reloads and internal link clicks happen inside the frame, so
+ * the connection never drops. One tab, no popups, no dead reloads.
+ */
 function launch(target) {
-  location.assign(__uv$config.prefix + __uv$config.encodeUrl(target));
+  const href = __uv$config.prefix + __uv$config.encodeUrl(target);
+
+  els.stageTitle.textContent = "loading…";
+  els.stage.hidden = false;
+  document.body.classList.add("staged");
+
+  try {
+    els.stageFrame.src = href;
+  } catch {
+    /* frame blocked — fall back to a same-tab navigation */
+    location.assign(href);
+    return;
+  }
+
+  say("");
 }
+
+function goHome() {
+  els.stage.hidden = true;
+  document.body.classList.remove("staged");
+  els.stageTitle.textContent = "";
+  try {
+    els.stageFrame.src = "about:blank";
+  } catch {
+    /* frame already gone */
+  }
+  els.input.focus();
+}
+
+function frameWindow() {
+  try {
+    return els.stageFrame.contentWindow;
+  } catch {
+    return null;
+  }
+}
+
+function frameBack() {
+  try {
+    frameWindow().history.back();
+  } catch {
+    /* frame not reachable yet */
+  }
+}
+
+function frameReload() {
+  try {
+    frameWindow().location.reload();
+  } catch {
+    /* frame not reachable yet */
+  }
+}
+
+els.stageFrame.addEventListener("load", () => {
+  let title = "cove";
+  try {
+    title = frameWindow().document.title || "cove";
+  } catch {
+    /* cross-origin frame — keep the placeholder */
+  }
+  els.stageTitle.textContent = title.slice(0, 120);
+});
+
+els.stageHome.addEventListener("click", goHome);
+els.stageBack.addEventListener("click", frameBack);
+els.stageReload.addEventListener("click", frameReload);
+
+document.querySelector(".brand").addEventListener("click", (event) => {
+  if (els.stage.hidden) return;
+  event.preventDefault();
+  goHome();
+});
 
 async function open(raw) {
   const target = resolveTarget(raw);
@@ -112,15 +230,20 @@ async function open(raw) {
   say("");
   setBusy(true);
 
-  try {
-    await ensureReady();
-    launch(target);
-  } catch (error) {
-    console.error("[cove]", error);
-    say(error?.message || "The proxy could not start. Refresh and try again.", "error");
-    setStatus("offline", "offline");
-    setBusy(false);
+  if (!ready) {
+    try {
+      await ensureReady();
+    } catch (error) {
+      console.error("[cove]", error);
+      say(error?.message || "The proxy could not start. Refresh and try again.", "error");
+      setStatus("offline", "offline");
+      setBusy(false);
+      return;
+    }
   }
+
+  launch(target);
+  setBusy(false);
 }
 
 els.form.addEventListener("submit", (event) => {
