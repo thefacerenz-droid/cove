@@ -1,6 +1,6 @@
 /* Cove - root service worker. Only proxy traffic is intercepted. */
-importScripts("/uv/uv.bundle.js?v=33");
-importScripts("/uv/uv.config.js?v=33");
+importScripts("/uv/uv.bundle.js?v=37");
+importScripts("/uv/uv.config.js?v=37");
 importScripts(__uv$config.sw);
 
 const uv = new UVServiceWorker();
@@ -11,7 +11,7 @@ const uv = new UVServiceWorker();
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v33";
+const CACHE_NAME = "cove-assets-v34";
 const ASSET_TYPES = new Set([
   "style",
   "script",
@@ -115,10 +115,26 @@ async function writeCache(request, response) {
 }
 
 /*
- * Drop content-encoding and content-length whenever the origin still claims the
- * body is compressed. A stale content-length cuts the decoded body short and
- * large stylesheets arrive as a truncated prefix.
+ * Header work happens on every proxied response, so the body is only rebuilt
+ * when a header actually changes. Two jobs:
+ *
+ * 1. Drop content-encoding and content-length when the origin still claims the
+ *    body is compressed. A stale content-length cuts the decoded body short and
+ *    large stylesheets arrive as a truncated prefix.
+ * 2. Drop the origin's embedding policy headers. youtube.com answers with
+ *    COEP: require-corp, which then applies to our frame and blocks every
+ *    subresource that has no CORP header. The isolation belongs to the origin,
+ *    not to the proxy surface that is rendering it.
  */
+const STRIP = [
+  "cross-origin-embedder-policy",
+  "cross-origin-embedder-policy-report-only",
+  "cross-origin-opener-policy",
+  "cross-origin-resource-policy",
+  "content-security-policy",
+  "content-security-policy-report-only",
+];
+
 function clean(response) {
   if (!response || response.body === null) return response;
   if (
@@ -131,10 +147,22 @@ function clean(response) {
   }
 
   const headers = new Headers(response.headers);
-  if (!headers.has("content-encoding")) return response;
+  let changed = false;
 
-  headers.delete("content-encoding");
-  headers.delete("content-length");
+  if (headers.has("content-encoding")) {
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    changed = true;
+  }
+
+  for (const name of STRIP) {
+    if (headers.has(name)) {
+      headers.delete(name);
+      changed = true;
+    }
+  }
+
+  if (!changed) return response;
 
   return new Response(response.body, {
     status: response.status,

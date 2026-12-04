@@ -19,7 +19,7 @@
 
   if (window.top !== window) return;
 
-  var FRAME = "/?frame=1&v=33";
+  var FRAME = "/?frame=1&v=37";
   var PING = "/cove/hvtrs8%2F-ezaopne%2Ccmm-fcvkcmn%2Ciao";
   var BEAT_MS = 45000;
 

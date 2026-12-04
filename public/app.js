@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_PATH = "/sw.js?v=31";
+const SW_PATH = "/sw.js";
 const TRANSPORT = "/epoxy/index.mjs?v=31";
 const WISP_PATH = "/wisp/";
 const SESSION_KEY = "cove:tabs";
@@ -93,6 +93,15 @@ async function boot() {
     scope: "/",
     updateViaCache: "all",
   });
+
+  /* Older builds registered /sw.js?v=N as its own registration, so a version
+   * bump used to leave the old worker in control. One stable URL now, and the
+   * leftovers get dropped. */
+  for (const stale of await navigator.serviceWorker.getRegistrations()) {
+    if (stale.scope === registration.scope && stale.scriptURL !== registration.scriptURL) {
+      await stale.unregister().catch(() => {});
+    }
+  }
 
   await navigator.serviceWorker.ready;
   void registration;

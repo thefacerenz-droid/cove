@@ -30,10 +30,10 @@
     prefix: "/cove/",
     encodeUrl: xor.encode,
     decodeUrl: xor.decode,
-    handler: "/uv/uv.handler.js?v=33",
-    client: "/uv/uv.client.js?v=33",
-    bundle: "/uv/uv.bundle.js?v=33",
-    config: "/uv/uv.config.js?v=33",
-    sw: "/uv/uv.sw.js?v=33",
+    handler: "/uv/uv.handler.js?v=37",
+    client: "/uv/uv.client.js?v=37",
+    bundle: "/uv/uv.bundle.js?v=37",
+    config: "/uv/uv.config.js?v=37",
+    sw: "/uv/uv.sw.js?v=37",
   };
 })();
