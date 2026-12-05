@@ -30,7 +30,7 @@ if not exist "%~dp0cloudflared.exe" (
   )
 )
 
-start "cove server" node server.js
+start "cove server" cmd /c "npm start"
 timeout /t 4 >nul
 
 echo.
