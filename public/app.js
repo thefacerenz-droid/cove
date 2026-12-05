@@ -518,6 +518,14 @@ function hostOf(url) {
   }
 }
 
+/* Last two labels. Enough to tell "a page on this site" from "an OAuth
+ * provider or an ad network" without a public-suffix list. */
+function siteOf(url) {
+  const host = hostOf(url).toLowerCase();
+  const parts = host.split(".");
+  return parts.length > 2 ? parts.slice(-2).join(".") : host;
+}
+
 function monogram(tab) {
   const host = hostOf(tab.url);
   return (host[0] || "?").toUpperCase();
@@ -916,9 +924,30 @@ function bindFrame(tab, doc) {
   const win = doc.defaultView;
   if (!win) return;
 
+  /*
+   * A scripted popup is not a click. TikTok and every feed like it call
+   * window.open on a timer for login sheets, share sheets and ad frames, and
+   * routing each one into this tab replaced the feed with whatever fired last
+   * — a tab inside a tab, over and over.
+   *
+   * Same-site popups still navigate this tab, because that is the site moving
+   * inside itself. Anything off-site is dropped, and a repeat inside 1.2s is
+   * treated as a loop rather than a fresh intent.
+   */
   try {
+    let lastOpen = 0;
     win.open = function coveOpen(url) {
-      if (url) routeThroughProxy(tab, absoluteOf(String(url), tab.url));
+      const absolute = url ? absoluteOf(String(url), tab.url) : null;
+      if (!absolute) return null;
+      if (!/^https?:\/\//i.test(absolute)) return null;
+      if (siteOf(absolute) !== siteOf(tab.url)) {
+        console.warn("[cove] popup dropped:", absolute.slice(0, 120));
+        return null;
+      }
+      const now = Date.now();
+      if (now - lastOpen < 1200) return null;
+      lastOpen = now;
+      routeThroughProxy(tab, absolute);
       return null;
     };
   } catch {
