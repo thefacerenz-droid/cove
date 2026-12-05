@@ -6,9 +6,22 @@ importScripts(__uv$config.sw);
 const uv = new UVServiceWorker();
 
 /* Diagnostics: the page asks the worker which config it actually loaded. */
-self.addEventListener("message", (event) => {
+self.addEventListener("message", async (event) => {
   if (event.data === "cove:skip") {
     self.skipWaiting();
+    return;
+  }
+  if (event.data === "cove:force") {
+    const port = event.ports && event.ports[0];
+    const out = { type: "cove:force", before: self.serviceWorker.state };
+    try {
+      await self.skipWaiting();
+      out.ok = true;
+    } catch (error) {
+      out.error = String(error);
+    }
+    out.after = self.serviceWorker.state;
+    if (port) port.postMessage(out);
     return;
   }
   if (event.data !== "cove:config") return;
@@ -16,6 +29,8 @@ self.addEventListener("message", (event) => {
     type: "cove:config",
     inject: Array.isArray(__uv$config.inject) ? __uv$config.inject.length : 0,
     config: __uv$config.config,
+    cache: CACHE_NAME,
+    state: self.serviceWorker ? self.serviceWorker.state : "?",
   };
   if (event.ports && event.ports[0]) event.ports[0].postMessage(payload);
   else if (event.source) event.source.postMessage(payload);

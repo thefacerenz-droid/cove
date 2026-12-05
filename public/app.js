@@ -151,8 +151,59 @@ async function boot() {
   promote(registration.waiting);
   registration.addEventListener("updatefound", () => promote(registration.installing));
 
+  /* A waiting worker from a build that predates the skip message never takes
+   * over, and it never answers this ping. Drop the registration and install
+   * the current file fresh; the new worker claims the page on activate. */
+  const ping = (worker) =>
+    new Promise((resolve) => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(false), 1200);
+      channel.port1.onmessage = (event) => {
+        if (!event.data || event.data.type !== "cove:config") return;
+        clearTimeout(timer);
+        resolve(true);
+      };
+      worker.postMessage("cove:config", [channel.port2]);
+    });
+
+  if (registration.waiting && !(await ping(registration.waiting))) {
+    await registration.unregister().catch(() => {});
+    await navigator.serviceWorker.register(SW_PATH, {
+      scope: "/",
+      updateViaCache: "none",
+    }).catch(() => {});
+  }
+
+  /*
+   * Some installs leave a fresh worker parked in "waiting" even after
+   * skipWaiting, and the old worker keeps serving the previous cache. An
+   * unregister does not stop a running worker, so the page has to go away
+   * before the registration can be rebuilt clean. Reload at most twice; the
+   * old worker loses its last client on the first navigation.
+   */
+  setTimeout(async () => {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg || !reg.waiting) return;
+      const attempts = Number(sessionStorage.getItem("cove:workerReset") || "0");
+      if (attempts >= 2) return;
+      sessionStorage.setItem("cove:workerReset", String(attempts + 1));
+      await reg.unregister();
+      for (const name of await caches.keys()) {
+        if (name.startsWith("cove-")) await caches.delete(name);
+      }
+      location.reload();
+    } catch {
+      /* the old worker keeps serving; the next visit tries again */
+    }
+  }, 2500);
+
   await navigator.serviceWorker.ready;
   void registration;
+  /* Controlled with nothing queued means the reset landed; arm the next one. */
+  if (!registration.waiting && navigator.serviceWorker.controller) {
+    sessionStorage.removeItem("cove:workerReset");
+  }
   markBoot("worker");
 
   /*
