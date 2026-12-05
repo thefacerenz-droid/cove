@@ -27,7 +27,7 @@ self.addEventListener("message", (event) => {
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v36";
+const CACHE_NAME = "cove-assets-v37";
 const ASSET_TYPES = new Set([
   "style",
   "script",
@@ -68,6 +68,11 @@ function maxAgeOf(response) {
 }
 
 async function lookup(request) {
+  /* A Range request wants specific bytes. The cache holds one full body and
+   * cannot answer it, and returning 200 where the player asked for 206 is
+   * exactly what makes a media pipeline abort. Bypass the cache entirely. */
+  if (request.headers.has("range")) return null;
+
   let hit = null;
   try {
     const cache = await caches.open(CACHE_NAME);
@@ -86,7 +91,10 @@ async function lookup(request) {
 
 async function writeCache(request, response) {
   if (!ASSET_TYPES.has(request.destination)) return;
+  if (request.headers.has("range")) return;
   if (response.status !== 200) return;
+  /* A partial body must never stand in for the whole file. */
+  if (response.headers.has("content-range")) return;
 
   const maxAge = maxAgeOf(response);
   if (maxAge < MIN_MAX_AGE) return;
