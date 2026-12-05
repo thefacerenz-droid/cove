@@ -4,55 +4,98 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Not found — Cove</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
     <style>
       :root {
         color-scheme: dark;
+        --bg: #0b0b0c;
+        --text: #ececee;
+        --muted: #8d8d96;
+        --faint: #61616a;
+        --line: #262628;
+        --accent: #ff5c39;
+        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
       }
       body {
         min-height: 100svh;
         margin: 0;
         display: grid;
         place-items: center;
-        background: radial-gradient(ellipse 70% 55% at 50% 30%, #131a2e 0%, #06070c 70%);
-        color: #e9edf6;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        text-align: center;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
         padding: 24px;
+      }
+      main {
+        width: min(460px, 100%);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        margin-bottom: 26px;
+      }
+      .brand img {
+        width: 30px;
+        height: 30px;
+        display: block;
+      }
+      .brand span {
+        font-size: 1.28rem;
+        font-weight: 600;
+        letter-spacing: -0.045em;
+        line-height: 1;
       }
       .badge {
         display: inline-block;
-        padding: 6px 12px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 999px;
-        color: #9aa3b8;
-        font-family: ui-monospace, Menlo, Consolas, monospace;
-        font-size: 0.68rem;
-        letter-spacing: 0.2em;
+        padding: 5px 9px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 0.64rem;
+        letter-spacing: 0.18em;
         text-transform: uppercase;
       }
       h1 {
-        margin: 18px 0 10px;
-        font-size: clamp(2rem, 6vw, 3rem);
-        letter-spacing: -0.03em;
+        margin: 16px 0 10px;
+        font-size: clamp(1.9rem, 6vw, 2.5rem);
+        font-weight: 600;
+        line-height: 1.04;
+        letter-spacing: -0.035em;
       }
       p {
         margin: 0 0 26px;
-        color: #9aa3b8;
+        color: var(--muted);
+        font-size: 0.9rem;
+        line-height: 1.55;
       }
       a {
         display: inline-block;
-        padding: 12px 20px;
-        border-radius: 12px;
-        background: linear-gradient(180deg, #8b7bff, #6a57f0);
-        color: #fff;
+        padding: 11px 18px;
+        border-radius: 6px;
+        background: var(--accent);
+        color: #0b0b0c;
         font-weight: 600;
+        font-size: 0.9rem;
         text-decoration: none;
+      }
+      a:hover {
+        background: #ff6f50;
       }
     </style>
   </head>
   <body>
     <main>
+      <div class="brand">
+        <img src="/logo.svg" alt="" />
+        <span>cove</span>
+      </div>
       <span class="badge">404</span>
       <h1>This corner is empty.</h1>
       <p>The page you asked for does not live here.</p>

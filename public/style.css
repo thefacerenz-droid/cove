@@ -516,6 +516,28 @@ body.is-loading .loadbar::after {
   padding-bottom: 4vh;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 24px;
+}
+
+.brand-mark {
+  display: block;
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+
+.brand-word {
+  color: var(--text);
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
 .kicker {
   margin: 0 0 18px;
   color: var(--faint);

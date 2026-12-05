@@ -9,8 +9,8 @@
       content="Cove opens any website through its own tunnel. Paste a link, go anywhere."
     />
     <meta name="theme-color" content="#0b0b0c" />
-    <link id="favicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/style.css?v=34" />
+    <link id="favicon" rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
+    <link rel="stylesheet" href="/style.css?v=36" />
     <link rel="modulepreload" href="/epoxy/index.mjs?v=31" />
   </head>
 
@@ -18,7 +18,7 @@
     <div class="shell">
       <header class="titlebar">
         <a class="mark" href="/" title="Cove" aria-label="Cove">
-          <img src="/favicon.svg" width="20" height="20" alt="" />
+          <img src="/logo.svg" width="21" height="21" alt="" />
         </a>
 
         <div class="tabstrip" id="tabstrip" role="tablist" aria-label="Open tabs"></div>
@@ -112,7 +112,10 @@
       <div class="viewport">
         <section class="newtab" id="newtab">
           <div class="newtab-inner">
-            <p class="kicker">cove / new tab</p>
+            <div class="brand">
+              <img class="brand-mark" src="/logo.svg" width="34" height="34" alt="" />
+              <span class="brand-word">cove</span>
+            </div>
             <h1>Where to?</h1>
             <p class="sub">Paste a link. It loads through the tunnel, whole site intact.</p>
 
