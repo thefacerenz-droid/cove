@@ -224,18 +224,24 @@ async function boot() {
 
   /*
    * The transport asks the worker for a port. If the page is not controlled
-   * yet, that handshake has nobody to answer and never settles. Wait for
-   * control (a first visit, or a worker that was just replaced), but never
-   * longer than a few seconds.
+   * yet, that handshake has nobody to answer and never settles.
+   *
+   * A page that loads while the worker is still activating is the cold case,
+   * and waiting on it is what made the shell sit on "starting" for sixteen
+   * seconds. The worker is active by now, so ask it to claim this page. If the
+   * message does not land, one reload puts the page under it instantly.
    */
-  /*
-   * The transport asks the worker for a port. If the page is not controlled
-   * yet, that handshake has nobody to answer and never settles. A cold install
-   * has to download the 1.7 MB bundle first, so give it room, then fall back
-   * to one reload if the claim never lands.
-   */
-  let controlled = await whenControlled(4000);
-  if (!controlled) controlled = await whenControlled(12000);
+  let controlled = navigator.serviceWorker.controller != null;
+
+  if (!controlled) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.active) reg.active.postMessage("cove:claim");
+    } catch {
+      /* the reload below covers it */
+    }
+    controlled = await whenControlled(1500);
+  }
   markBoot("control");
 
   if (!controlled) {

@@ -11,6 +11,12 @@ self.addEventListener("message", async (event) => {
     self.skipWaiting();
     return;
   }
+  if (event.data === "cove:claim") {
+    /* The page loaded while this worker was still activating, so it was never
+     * given a controller. Claim it now instead of making it wait or reload. */
+    event.waitUntil(self.clients.claim());
+    return;
+  }
   if (event.data === "cove:force") {
     const port = event.ports && event.ports[0];
     const out = { type: "cove:force", before: self.serviceWorker.state };
