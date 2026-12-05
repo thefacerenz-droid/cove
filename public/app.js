@@ -260,10 +260,13 @@ async function boot() {
 /*
  * A /cove/ URL that reached the server means no worker was in control when
  * that navigation started. The server sends those here with the requested
- * path attached. The tab is claimed while the document is still parsing, so
- * the landing screen never paints for a navigation that already has a
- * destination, and the frame is only pointed at the target once the
- * transport is mounted. Opening it earlier is what produced a dead page.
+ * path attached.
+ *
+ * The destination is parked in sessionStorage and the query is stripped before
+ * anything paints. That matters on a cold tablet boot: the shell reloads
+ * itself once when the worker is not in control yet, and a target that only
+ * lived in the query would be gone by the second document. It would also be
+ * built twice, once per document, which is the second tab.
  */
 function handoffPath() {
   try {
@@ -273,15 +276,41 @@ function handoffPath() {
   }
 }
 
-let handoff = null;
+const PENDING_KEY = "cove:pending";
+let pendingTarget = null;
+
+function readPending() {
+  try {
+    return sessionStorage.getItem(PENDING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writePending(target) {
+  try {
+    if (target) sessionStorage.setItem(PENDING_KEY, target);
+    else sessionStorage.removeItem(PENDING_KEY);
+  } catch {
+    /* storage disabled; the tab still opens on this document */
+  }
+}
 
 function claimHandoff() {
-  const raw = handoffPath();
-  if (!raw) return false;
+  let target = null;
 
-  const path = raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
-  const target = __uv$config.decodeUrl(path);
+  const raw = handoffPath();
+  if (raw) {
+    const path = raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
+    const decoded = __uv$config.decodeUrl(path);
+    if (decoded && /^https?:\/\//i.test(decoded)) target = decoded;
+  }
+
+  if (!target) target = readPending();
   if (!target || !/^https?:\/\//i.test(target)) return false;
+
+  writePending(target);
+  pendingTarget = target;
 
   try {
     history.replaceState(null, "", "/");
@@ -298,21 +327,35 @@ function claimHandoff() {
   for (const tab of tabs.splice(0)) tab.frame.remove();
   activeId = null;
   loadingId = null;
-
-  handoff = { target, tab: createTab(target, { defer: true }) };
-  startLoad(handoff.tab);
+  document.body.classList.add("is-loading");
   return true;
 }
 
 function flushHandoff(attempt = 0) {
-  if (!handoff) return;
+  if (!pendingTarget) return;
   if (!transportUp) {
-    if (attempt < 40) setTimeout(() => flushHandoff(attempt + 1), 350);
+    if (attempt < 60) {
+      setTimeout(() => flushHandoff(attempt + 1), 300);
+      return;
+    }
+    /* No tunnel after ~18s. Drop the claim rather than leave an empty pane,
+     * and put the destination in the box so one tap retries it. */
+    const target = pendingTarget;
+    pendingTarget = null;
+    writePending(null);
+    document.body.classList.remove("is-loading");
+    renderTabs();
+    activateTab(null);
+    els.newtabInput.value = target;
+    say("The tunnel did not start. Open it again.", "error");
     return;
   }
-  const { tab } = handoff;
-  handoff = null;
-  if (tabs.includes(tab)) flushTab(tab);
+
+  const target = pendingTarget;
+  pendingTarget = null;
+  writePending(null);
+  document.body.classList.remove("is-loading");
+  createTab(target);
 }
 
 let transportUp = false;
@@ -1017,7 +1060,7 @@ function save() {
 function restore() {
   /* A claimed handoff is the tab; restoring the session on top of it is what
    * produced two tabs for one navigation. */
-  if (handoff) return false;
+  if (pendingTarget) return false;
 
   let data = null;
   try {
