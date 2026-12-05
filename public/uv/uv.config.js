@@ -33,7 +33,7 @@
     handler: "/uv/uv.handler.js?v=37",
     client: "/uv/uv.client.js?v=39",
     bundle: "/uv/uv.bundle.js?v=42",
-    config: "/uv/uv.config.js?v=51",
+    config: "/uv/uv.config.js?v=52",
     sw: "/uv/uv.sw.js?v=39",
     /*
      * Runs before the proxied page's own scripts. A modal alert freezes the
@@ -47,6 +47,26 @@
         html:
           "<script>window.alert=function(m){console.error('[cove] alert:',m&&m.stack?m.stack:String(m))};" +
           "window.onerror=function(m,s,l,c,e){console.error('[cove] error:',m,'@',s+':'+l+':'+c,e&&e.stack?e.stack:'');};</script>",
+      },
+      {
+        /*
+         * azgames gates the game behind a preroll ad. The ad SDK mounts a
+         * full-screen "Preparing game" spinner and only calls loadGame() once
+         * the ad reports back; when the ad script is slow or blocked that
+         * callback never fires and the spinner sits there forever. The page
+         * hands its config to preroll.js through a plain global assignment,
+         * so an accessor on that global can flip the gate off before the
+         * manager reads it. The manager then takes its own "disabled"
+         * fallback, which loads the game immediately.
+         */
+        host: "^azgames\\.io$|^game\\.azgame\\.io$",
+        injectTo: "head",
+        html:
+          "<script>(function(){var held=null;" +
+          "try{Object.defineProperty(window,'PrerollConfig',{configurable:true," +
+          "get:function(){return held}," +
+          "set:function(v){try{if(v&&typeof v==='object'){v.enabled=false;v.type='none'}}catch(e){}held=v}})}catch(e){}" +
+          "})();<" + "/script>",
       },
     ],
   };
