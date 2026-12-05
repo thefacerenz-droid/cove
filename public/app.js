@@ -254,6 +254,38 @@ async function boot() {
   ready = true;
   markBoot("ready");
   startKeepalive();
+  openFromQuery();
+}
+
+/*
+ * A /cove/ URL that reached the server means no worker was in control when
+ * that navigation started. The server sends those here with the requested
+ * path attached, and the tab is opened once the worker is actually live.
+ * Opening a frame before that is what produced a dead page in the first place.
+ */
+function openFromQuery(attempt = 0) {
+  let raw = null;
+  try {
+    raw = new URL(location.href).searchParams.get("open");
+  } catch {
+    return;
+  }
+  if (!raw) return;
+
+  try {
+    history.replaceState(null, "", "/");
+  } catch {
+    /* the hash stays; harmless */
+  }
+
+  const path = raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
+  const target = __uv$config.decodeUrl(path);
+  if (!target || !/^https?:\/\//i.test(target)) return;
+  if (!transportUp) {
+    if (attempt < 25) setTimeout(() => openFromQuery(attempt + 1), 400);
+    return;
+  }
+  createTab(target);
 }
 
 let transportUp = false;
@@ -679,17 +711,6 @@ function handleFrameLoad(tab) {
     /* cross-origin frame: nothing to correct */
   }
 
-  /* The worker was not controlling yet when this frame was opened. */
-  if (doc.title === "Starting") {
-    tab.starts = (tab.starts || 0) + 1;
-    if (tab.starts <= 2) {
-      tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
-      return;
-    }
-    say("The proxy worker is not starting.", "error");
-    endLoad(tab);
-    return;
-  }
   tab.starts = 0;
 
   onFrameLoad(tab);

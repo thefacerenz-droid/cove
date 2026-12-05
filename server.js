@@ -169,57 +169,18 @@ app.use("/baremux/", express.static(baremuxPath, { maxAge: "1y", immutable: true
 
 /*
  * A /cove/ request only reaches this process when no service worker handled
- * it: a fresh install, a worker that is still activating, or a frame opened
- * before the worker took control. Answering 404 there turns a timing window
- * into a dead page, and the tab keeps showing it. Hand back a page that waits
- * for control and reloads itself instead.
+ * it: a fresh install, a worker still activating, or a frame opened in the
+ * gap while an update swaps workers. Booting a second worker from inside that
+ * page races the shell's own install and can loop. Hand the requested path to
+ * the shell instead; it opens the tab once the worker is actually live.
  */
-const BOOTSTRAP = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Starting</title>
-<style>
- html,body{height:100%;margin:0;background:#0b0b0c;color:#e8e6e3;
-   font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
- body{display:grid;place-items:center;text-align:center}
- .n{color:#ff5c39;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
- p{color:#8b8880;margin:8px 0 0;font-size:12px}
-</style></head><body><div>
-<div class="n">starting</div>
-<p id="s">waking the worker</p>
-</div>
-<script>
-(function(){
-  var s = document.getElementById("s");
-  var retried = /(?:[?&])retry=1(?:&|$)/.test(location.search);
-  var tries = 0;
-
-  function reloadOnce(){
-    if (retried) { s.textContent = "worker is not routing this page"; return; }
-    var u = location.href.replace(/([?&])retry=1(&|$)/, "$1");
-    location.replace(u + (u.indexOf("?") < 0 ? "?" : "&") + "retry=1");
-  }
-
-  function wait(){
-    if (navigator.serviceWorker.controller) return reloadOnce();
-    if (++tries > 60) { s.textContent = "worker did not start"; return; }
-    setTimeout(wait, 250);
-  }
-
-  navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" })
-    .then(function(){ return navigator.serviceWorker.ready; })
-    .then(wait, function(e){ s.textContent = "worker failed: " + e; });
-})();
-<\/script></body></html>`;
-
-app.get(/^\/cove\//, (_req, res) => {
+app.get(/^\/cove\//, (req, res) => {
   res
-    .status(200)
+    .status(302)
     .setHeader("Cache-Control", "no-store")
-    .type("html")
-    .send(BOOTSTRAP);
+    .location("/?open=" + encodeURIComponent(req.originalUrl))
+    .end();
 });
-
 app.use((_req, res) => {
   res.status(404).sendFile(join(publicDir, "404.html"));
 });
