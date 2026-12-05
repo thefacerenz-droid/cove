@@ -495,6 +495,15 @@ function createTab(url, options = {}) {
  * first asset request. Cross-origin still gets only the origin, never the path.
  */
 frame.setAttribute("referrerpolicy", "origin");
+  /*
+   * Permissions a media page expects. Without an explicit allow list the
+   * frame inherits the shell's policy, and Safari refuses autoplay and
+   * fullscreen inside a frame that never granted them.
+   */
+  frame.setAttribute(
+    "allow",
+    "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; gamepad; accelerometer; gyroscope",
+  );
   frame.allowFullscreen = true;
   els.frames.appendChild(frame);
 
@@ -533,8 +542,44 @@ function flushPending() {
   if (tab) flushTab(tab);
 }
 
+/*
+ * A background tab keeps its page alive, and a live feed keeps decoding
+ * video for a tab nobody is looking at. On a tablet that is the whole frame
+ * budget, and the tab in front starts dropping frames. Park the media on the
+ * outgoing tab and put it back on the incoming one, which is what a normal
+ * browser does with a hidden tab.
+ */
+function holdMedia(tab, hold) {
+  if (!tab || !tab.frame) return;
+  let doc;
+  try {
+    doc = tab.frame.contentWindow.document;
+  } catch {
+    return;
+  }
+  if (!doc) return;
+  const media = doc.querySelectorAll("video, audio");
+  if (hold) {
+    tab.held = [];
+    for (const el of media) {
+      if (!el.paused) {
+        tab.held.push(el);
+        el.pause();
+      }
+    }
+  } else if (tab.held) {
+    for (const el of tab.held) el.play().catch(() => {});
+    tab.held = null;
+  }
+}
+
 function activateTab(id) {
+  const previous = activeId;
   activeId = id;
+
+  if (previous !== id) {
+    holdMedia(tabs.find((t) => t.id === previous), true);
+  }
 
   for (const tab of tabs) {
     tab.frame.classList.toggle("is-active", tab.id === id);
@@ -542,6 +587,7 @@ function activateTab(id) {
 
   const tab = tabs.find((t) => t.id === id) || null;
   if (tab && tab.pending && ready) flushTab(tab);
+  if (tab) holdMedia(tab, false);
 
   els.newtab.hidden = tab !== null;
   els.input.value = tab ? tab.url : "";
