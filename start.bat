@@ -21,5 +21,5 @@ if not exist node_modules (
 )
 
 echo Starting Cove on http://localhost:8787 ...
-call npm start
+node server.js
 pause

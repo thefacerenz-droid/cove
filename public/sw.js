@@ -42,7 +42,7 @@ self.addEventListener("message", async (event) => {
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v42";
+const CACHE_NAME = "cove-assets-v43";
 const ASSET_TYPES = new Set([
   "style",
   "script",
@@ -50,8 +50,6 @@ const ASSET_TYPES = new Set([
   "sharedworker",
   "image",
   "font",
-  "audio",
-  "video",
   "track",
   "manifest",
 ]);
@@ -213,128 +211,6 @@ async function refresh(request) {
   }
 }
 
-/*
- * Range requests are how every media pipeline asks for bytes: the player
- * probes with bytes=0-1, then walks the file, then seeks. Proxying each of
- * those separately means a fresh tunnel round trip per chunk, which on a
- * tablet reads as a video that never starts. A full body is fetched once,
- * kept in the worker cache, and every later range is cut out of that body
- * locally.
- */
-const RANGE_HEAD = /^bytes=(\d*)-(\d*)$/i;
-const MEDIA_TYPES = new Set(["video", "audio"]);
-const SLICE_MAX = 32 * 1024 * 1024;
-
-function parseRange(header, size) {
-  const match = RANGE_HEAD.exec(String(header || "").trim());
-  if (!match) return null;
-  let start = match[1] === "" ? null : Number(match[1]);
-  let end = match[2] === "" ? null : Number(match[2]);
-  if (start === null && end === null) return null;
-  if (start === null) {
-    const length = Math.min(end, size);
-    start = size - length;
-    end = size - 1;
-  } else if (end === null || end >= size) {
-    end = size - 1;
-  }
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  if (start < 0 || start > end || start >= size) return null;
-  return { start, end };
-}
-
-function sliceFrom(blob, headers, rangeHeader) {
-  const range = parseRange(rangeHeader, blob.size);
-  if (!range) return null;
-  const part = blob.slice(range.start, range.end + 1);
-  const out = new Headers(headers);
-  out.set("content-range", `bytes ${range.start}-${range.end}/${blob.size}`);
-  out.set("content-length", String(part.size));
-  out.set("accept-ranges", "bytes");
-  out.delete("content-encoding");
-  out.delete("transfer-encoding");
-  return new Response(part, { status: 206, statusText: "Partial Content", headers: out });
-}
-
-async function serveRange(request, done) {
-  const rangeHeader = request.headers.get("range");
-  const key = new Request(request.url, { method: "GET" });
-
-  let cache = null;
-  try {
-    cache = await caches.open(CACHE_NAME);
-    const hit = await cache.match(key);
-    if (hit) {
-      const blob = await hit.blob();
-      const sliced = sliceFrom(blob, hit.headers, rangeHeader);
-      if (sliced) {
-        done();
-        return sliced;
-      }
-    }
-  } catch {
-    /* fall through to the network */
-  }
-
-  /* Ask for the whole file, not the range, so the answer can be reused. */
-  const headers = new Headers(request.headers);
-  headers.delete("range");
-  headers.delete("if-range");
-  let full;
-  try {
-    full = clean(await uv.fetch({ request: new Request(request, { headers }) }));
-  } catch {
-    done();
-    return null;
-  }
-
-  if (!full || full.status !== 200 || full.body === null) {
-    done();
-    return null;
-  }
-
-  const length = Number(full.headers.get("content-length") || "0");
-  if (length > SLICE_MAX) {
-    done();
-    return null;
-  }
-
-  let blob;
-  try {
-    blob = await full.blob();
-  } catch {
-    done();
-    return null;
-  }
-  if (!blob.size || blob.size > SLICE_MAX) {
-    done();
-    return null;
-  }
-
-  const stored = new Headers(full.headers);
-  stored.delete("content-encoding");
-  stored.set("content-length", String(blob.size));
-  stored.set("accept-ranges", "bytes");
-
-  if (blob.size <= MAX_ENTRY && maxAgeOf(full) >= MIN_MAX_AGE) {
-    try {
-      const copy = new Headers(stored);
-      copy.set("x-cove-max-age", String(maxAgeOf(full)));
-      copy.set("x-cove-stored", String(Date.now()));
-      await cache.put(
-        key,
-        new Response(blob, { status: 200, statusText: "OK", headers: copy }),
-      );
-    } catch {
-      /* quota - the slice below still answers this request */
-    }
-  }
-
-  const sliced = sliceFrom(blob, stored, rangeHeader);
-  done();
-  return sliced;
-}
-
 /* The worker can be in control before the page has handed it a transport.
  * Ultraviolet then answers with its own 500 page and the tab is stuck on it.
  * A navigation in that state belongs back at the shell, which mounts the
@@ -373,7 +249,7 @@ async function transportMissing(response, request) {
   if (request.destination !== "document" && request.destination !== "iframe") return false;
   try {
     const text = await response.clone().text();
-    return /invalid MessagePort|Error processing your request/i.test(text);
+    return /invalid MessagePort|invalid client/i.test(text);
   } catch {
     return false;
   }
@@ -382,12 +258,7 @@ async function transportMissing(response, request) {
 async function proxy(event, done) {
   const request = event.request;
   const get = request.method === "GET";
-  const asset = get && ASSET_TYPES.has(request.destination);
-
-  if (get && request.headers.has("range") && MEDIA_TYPES.has(request.destination)) {
-    const sliced = await serveRange(request, done);
-    if (sliced) return sliced;
-  }
+  const asset = get && !request.headers.has("range") && ASSET_TYPES.has(request.destination);
 
   if (asset) {
     const found = await lookup(request);
@@ -449,6 +320,7 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     proxy(event, settle).catch((error) => {
+      settle();
       console.error("[cove] proxy error", error);
       return new Response("cove: " + String(error), {
         status: 502,

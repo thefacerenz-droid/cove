@@ -129,95 +129,10 @@ async function boot() {
     updateViaCache: "none",
   });
 
-  /* Older builds registered /sw.js?v=N as its own registration, so a version
-   * bump used to leave the old worker in control. One stable URL now, and the
-   * leftovers get dropped. */
-  for (const stale of await navigator.serviceWorker.getRegistrations()) {
-    if (stale.scope === registration.scope && stale.scriptURL !== registration.scriptURL) {
-      await stale.unregister().catch(() => {});
-    }
-  }
-
-  /* A worker that installs while this page is open sits in "waiting" until
-   * every tab closes. Ask it to take over now; the next proxied document is
-   * then served by the current config. */
-  const promote = (worker) => {
-    if (!worker) return;
-    if (worker.state === "installed") worker.postMessage("cove:skip");
-    else worker.addEventListener("statechange", () => {
-      if (worker.state === "installed") worker.postMessage("cove:skip");
-    });
-  };
-  promote(registration.waiting);
-  registration.addEventListener("updatefound", () => promote(registration.installing));
-
-  /* A waiting worker from a build that predates the skip message never takes
-   * over, and it never answers this ping. Drop the registration and install
-   * the current file fresh; the new worker claims the page on activate. */
-  const ping = (worker) =>
-    new Promise((resolve) => {
-      const channel = new MessageChannel();
-      const timer = setTimeout(() => resolve(false), 1200);
-      channel.port1.onmessage = (event) => {
-        if (!event.data || event.data.type !== "cove:config") return;
-        clearTimeout(timer);
-        resolve(true);
-      };
-      worker.postMessage("cove:config", [channel.port2]);
-    });
-
-  if (registration.waiting && !(await ping(registration.waiting))) {
-    await registration.unregister().catch(() => {});
-    await navigator.serviceWorker.register(SW_PATH, {
-      scope: "/",
-      updateViaCache: "none",
-    }).catch(() => {});
-  }
-
-  /*
-   * Some installs leave a fresh worker parked in "waiting" even after
-   * skipWaiting, and the old worker keeps serving the previous cache. An
-   * unregister does not stop a running worker, so the page has to go away
-   * before the registration can be rebuilt clean. Reload at most twice; the
-   * old worker loses its last client on the first navigation.
-   */
-  setTimeout(async () => {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (!reg || !reg.waiting) return;
-      const attempts = Number(sessionStorage.getItem("cove:workerReset") || "0");
-      if (attempts >= 2) return;
-      sessionStorage.setItem("cove:workerReset", String(attempts + 1));
-      await reg.unregister();
-      for (const name of await caches.keys()) {
-        if (name.startsWith("cove-")) await caches.delete(name);
-      }
-      location.reload();
-    } catch {
-      /* the old worker keeps serving; the next visit tries again */
-    }
-  }, 2500);
-
+  if (registration.waiting) registration.waiting.postMessage("cove:skip");
   await navigator.serviceWorker.ready;
-  void registration;
-  /* Controlled with nothing queued means the reset landed; arm the next one. */
-  if (!registration.waiting && navigator.serviceWorker.controller) {
-    sessionStorage.removeItem("cove:workerReset");
-  }
   markBoot("worker");
 
-  /*
-   * The transport asks the worker for a port. If the page is not controlled
-   * yet, that handshake has nobody to answer and never settles. Wait for
-   * control (a first visit, or a worker that was just replaced), but never
-   * longer than a few seconds.
-   */
-  /*
-   * The transport asks the worker for a port. If the page is not controlled
-   * yet, that handshake has nobody to answer and never settles. A cold install
-   * has to download the 1.7 MB bundle first, so give it room, then fall back
-   * to one reload if the claim never lands.
-   */
   let controlled = await whenControlled(4000);
   if (!controlled) controlled = await whenControlled(12000);
   markBoot("control");
@@ -226,10 +141,8 @@ async function boot() {
     if (!sessionStorage.getItem("cove:reloaded")) {
       sessionStorage.setItem("cove:reloaded", "1");
       location.reload();
-      return;
     }
-    setStatus("offline", "reload");
-    return;
+    throw new Error("The service worker could not take control. Reload to try again.");
   }
   sessionStorage.removeItem("cove:reloaded");
 
@@ -242,26 +155,24 @@ async function boot() {
   markBoot("transport");
 
   if (!mounted) {
-    transportUp = false;
-    retryTransport(0);
+    setStatus("offline", "no tunnel");
+    throw new Error("The tunnel could not connect. Open the address again to retry.");
   }
 
-  /*
-   * Ready means the worker owns the page. When the transport landed late,
-   * reviveFrames() pulls whatever 500'd in the meantime.
-   */
-  setStatus(mounted ? "online" : "connecting", mounted ? "online" : "connecting");
+  setStatus("online", "online");
   ready = true;
   markBoot("ready");
   startKeepalive();
-  openFromQuery();
+  flushHandoff();
 }
 
 /*
  * A /cove/ URL that reached the server means no worker was in control when
  * that navigation started. The server sends those here with the requested
- * path attached, and the tab is opened once the worker is actually live.
- * Opening a frame before that is what produced a dead page in the first place.
+ * path attached. The tab is claimed while the document is still parsing, so
+ * the landing screen never paints for a navigation that already has a
+ * destination, and the frame is only pointed at the target once the
+ * transport is mounted. Opening it earlier is what produced a dead page.
  */
 function handoffPath() {
   try {
@@ -271,31 +182,46 @@ function handoffPath() {
   }
 }
 
-let handoffDone = false;
+let handoff = null;
 
-function openFromQuery(attempt = 0) {
-  if (handoffDone) return;
+function claimHandoff() {
   const raw = handoffPath();
-  if (!raw) return;
+  if (!raw) return false;
 
   const path = raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
   const target = __uv$config.decodeUrl(path);
-  if (!target || !/^https?:\/\//i.test(target)) return;
-  if (!transportUp) {
-    if (attempt < 25) setTimeout(() => openFromQuery(attempt + 1), 400);
-    return;
-  }
+  if (!target || !/^https?:\/\//i.test(target)) return false;
 
-  handoffDone = true;
   try {
     history.replaceState(null, "", "/");
   } catch {
     /* the query stays; harmless */
   }
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* storage disabled */
+  }
 
-  const existing = tabs.find((t) => t.url === target);
-  if (existing) activateTab(existing.id);
-  else createTab(target);
+  /* Exactly one tab is the whole point. Anything already open goes. */
+  for (const tab of tabs.splice(0)) tab.frame.remove();
+  activeId = null;
+  loadingId = null;
+
+  handoff = { target, tab: createTab(target, { defer: true }) };
+  startLoad(handoff.tab);
+  return true;
+}
+
+function flushHandoff(attempt = 0) {
+  if (!handoff) return;
+  if (!transportUp) {
+    if (attempt < 40) setTimeout(() => flushHandoff(attempt + 1), 350);
+    return;
+  }
+  const { tab } = handoff;
+  handoff = null;
+  if (tabs.includes(tab)) flushTab(tab);
 }
 
 let transportUp = false;
@@ -304,17 +230,19 @@ async function mountTransport(attempt) {
   if (transportUp) return true;
   if (!connection) return false;
   try {
-    if ((await connection.getTransport()) === TRANSPORT) {
-      transportUp = true;
-      return true;
-    }
+    const current = connection;
     await Promise.race([
-      connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]),
+      (async () => {
+        if ((await current.getTransport()) !== TRANSPORT) {
+          await current.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
+        }
+      })(),
       sleep(4500).then(() => {
         throw new Error("transport timeout");
       }),
     ]);
     transportUp = true;
+    flushHandoff();
     return true;
   } catch {
     if (attempt >= 2) return false;
@@ -322,38 +250,6 @@ async function mountTransport(attempt) {
     connection = makeConnection("&b=" + Date.now());
     await sleep(600);
     return mountTransport(attempt + 1);
-  }
-}
-
-function retryTransport(attempt) {
-  setTimeout(async () => {
-    if (transportUp) return;
-    connection = makeConnection("&b=" + Date.now());
-    if (await mountTransport(0)) {
-      setStatus("online", "online");
-      reviveFrames();
-      return;
-    }
-    if (attempt < 12) retryTransport(attempt + 1);
-    else setStatus("offline", "no tunnel");
-  }, 2500);
-}
-
-/* Re-point frames that were served the proxy's error page. A working page is
- * left alone; only the shell's own failure states get pulled again. */
-function reviveFrames() {
-  for (const tab of tabs) {
-    let title = "";
-    let head = "";
-    try {
-      title = tab.frame.contentDocument?.title || "";
-      head = (tab.frame.contentDocument?.body?.textContent || "").slice(0, 5);
-    } catch {
-      title = "";
-    }
-    if (!tab.frame.src || title === "Error" || title === "Not found - Cove" || head === "cove:") {
-      tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
-    }
   }
 }
 
@@ -470,49 +366,21 @@ function pointAt(tab, url) {
   tab.favicon = null;
   startLoad(tab);
   tab.frame.src = PREFIX + __uv$config.encodeUrl(url);
-  kick(tab);
   if (tab.id === activeId) els.input.value = url;
   renderTabs();
   save();
 }
 
-/*
- * A freshly started SharedWorker can miss the first port handshake. That is
- * cheaper to absorb at the frame than at boot: a navigation that lands on
- * about:blank or on the worker's error page gets one clean re-point.
- */
-function kick(tab, attempt = 0) {
-  const delay = attempt === 0 ? 2200 : 4500;
-  setTimeout(() => {
-    if (!tabs.includes(tab)) return;
-
-    let href = null;
-    let head = "";
-    let title = "";
-    try {
-      href = tab.frame.contentWindow.location.href;
-      head = (tab.frame.contentDocument?.body?.textContent || "").slice(0, 5);
-      title = tab.frame.contentDocument?.title || "";
-    } catch {
-      href = null;
-    }
-
-    /* about:blank is a navigation that never started. The other two are what
-     * the shell sees when the worker was not in control yet. */
-    const stuck =
-      !href ||
-      href === "about:blank" ||
-      head === "cove:" ||
-      title === "Not found — Cove" ||
-      title === "Error";
-    if (!stuck || attempt >= 2) return;
-
-    tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
-    kick(tab, attempt + 1);
-  }, delay);
-}
-
 function createTab(url, options = {}) {
+  /* Two callers can ask for the same tab in the same beat: a handoff plus a
+   * restored session, a form submit plus a click handler. One tab is enough. */
+  const now = Date.now();
+  const twin = tabs.find((t) => t.url === url && now - (t.createdAt || 0) < 1500);
+  if (twin) {
+    if (options.activate !== false) activateTab(twin.id);
+    return twin;
+  }
+
   const id = ++seq;
   const frame = document.createElement("iframe");
   frame.className = "frame";
@@ -555,6 +423,7 @@ frame.setAttribute("referrerpolicy", "origin");
     title: hostOf(url),
     favicon: null,
     frame,
+    createdAt: now,
     pending: options.defer === true,
   };
 
@@ -580,6 +449,7 @@ function flushTab(tab) {
 /* Only the visible tab loads at boot. Restored background tabs stay cold until
  * they are selected, so six restored frames no longer fight for the tunnel. */
 function flushPending() {
+  if (!transportUp) return;
   const tab = tabs.find((t) => t.id === activeId);
   if (tab) flushTab(tab);
 }
@@ -985,9 +855,9 @@ function save() {
 }
 
 function restore() {
-  /* A handed-off /cove/ path is the tab; restoring the session on top of it
-   * is what produced two tabs for one navigation. */
-  if (handoffPath()) return false;
+  /* A claimed handoff is the tab; restoring the session on top of it is what
+   * produced two tabs for one navigation. */
+  if (handoff) return false;
 
   let data = null;
   try {
@@ -1237,12 +1107,11 @@ setInterval(() => {
   }
 }, 250);
 
+const claimed = claimHandoff();
 const restored = restore();
-if (!restored) {
+if (!restored && !claimed) {
   renderTabs();
-  /* A handed-off /cove/ path becomes the first tab; showing the new-tab
-   * screen first and then replacing it is the flash. */
-  if (!handoffPath()) activateTab(null);
+  activateTab(null);
 }
 
 ensureReady()
