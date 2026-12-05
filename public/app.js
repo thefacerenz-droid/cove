@@ -656,6 +656,42 @@ function handleFrameLoad(tab) {
 
   tab.escapes = 0;
   bindFrame(tab, doc);
+
+  /*
+   * A navigation that slipped out of the prefix lands on this origin, where
+   * the only thing to find is the shell's 404. Pull it back through the proxy
+   * using the URL the frame actually asked for. The worker's own files are
+   * exempt: those are meant to load from this origin.
+   */
+  try {
+    const loc = tab.frame.contentWindow.location;
+    if (
+      loc.origin === location.origin &&
+      !loc.pathname.startsWith(PREFIX) &&
+      !/^\/(?:uv|epoxy|baremux|wisp|app\.js|style\.css|sw\.js|logo\.svg|favicon\.svg)\b/.test(
+        loc.pathname,
+      )
+    ) {
+      pointAt(tab, loc.origin + loc.pathname + loc.search + loc.hash);
+      return;
+    }
+  } catch {
+    /* cross-origin frame: nothing to correct */
+  }
+
+  /* The worker was not controlling yet when this frame was opened. */
+  if (doc.title === "Starting") {
+    tab.starts = (tab.starts || 0) + 1;
+    if (tab.starts <= 2) {
+      tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
+      return;
+    }
+    say("The proxy worker is not starting.", "error");
+    endLoad(tab);
+    return;
+  }
+  tab.starts = 0;
+
   onFrameLoad(tab);
 }
 
