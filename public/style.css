@@ -533,6 +533,24 @@ body.is-loading .loadbar::after {
   animation: blink 1.1s steps(2, end) infinite;
 }
 
+.boot-retry {
+  margin-left: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.boot-retry[hidden] {
+  display: none;
+}
+
 /* ---------- new tab page ---------- */
 
 .newtab {

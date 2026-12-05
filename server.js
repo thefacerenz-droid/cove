@@ -127,11 +127,16 @@ function retryPage(path) {
     "<!doctype html><meta charset=utf-8><title>Starting</title>" +
     "<style>html,body{height:100%;margin:0;background:#0b0b0c;color:#61616a;" +
     "font:11px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase}" +
-    "body{display:flex;align-items:center;justify-content:center}</style>" +
-    "<div>starting</div><script>" +
+    "body{display:flex;align-items:center;justify-content:center;text-align:center;padding:20px}" +
+    "a{color:#ff5c39;text-decoration:none}</style>" +
+    "<div id=o>starting</div><script>" +
     "var p=" + open + ";" +
     "if(p&&window.top===window.self){location.replace('/?open='+encodeURIComponent(p))}" +
-    "else{setTimeout(function(){location.reload()},1200)}" +
+    "else{var n=0;try{n=Number(sessionStorage.getItem('cove:retry')||'0')}catch(e){}" +
+    "if(n>12){document.getElementById('o').innerHTML='the worker did not start<br><br>" +
+    "<a href=\"\" onclick=\"location.reload();return false\">reload</a>'}" +
+    "else{try{sessionStorage.setItem('cove:retry',String(n+1))}catch(e){}" +
+    "setTimeout(function(){location.reload()},1200)}}" +
     "<\/script>"
   );
 }

@@ -28,6 +28,7 @@ const els = {
   newtab: document.getElementById("newtab"),
   boot: document.getElementById("boot"),
   bootText: document.getElementById("boot-text"),
+  bootRetry: document.getElementById("boot-retry"),
   newtabForm: document.getElementById("newtab-form"),
   newtabInput: document.getElementById("newtab-input"),
   form: document.getElementById("open-form"),
@@ -63,7 +64,15 @@ let connection = makeConnection();
 
 let booting = null;
 let ready = false;
+let bootPhase = "worker";
 const bootStart = performance.now();
+
+function phase(name) {
+  bootPhase = name;
+  if (els.bootText && els.boot && !els.boot.hidden) {
+    els.bootText.textContent = name;
+  }
+}
 
 function markBoot(phase) {
   window.__cove = window.__cove || {};
@@ -72,6 +81,15 @@ function markBoot(phase) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* Nothing in the boot path may hang. A promise that never settles is the one
+ * failure a user cannot see or recover from. */
+function withTimeout(promise, ms, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
+  ]);
 }
 
 /* Resolves true once the worker controls this page, or false on timeout. */
@@ -138,12 +156,16 @@ async function boot() {
    * uncontrolled page has nobody to answer that request. It hangs forever. */
   fetch(TRANSPORT, { cache: "force-cache" }).catch(() => {});
 
-  const registration = await navigator.serviceWorker.register(SW_PATH, {
-    scope: "/",
-    /* The worker is the one file that must never come from the HTTP cache.
-     * "all" let a stale copy pin the old config for the life of the browser. */
-    updateViaCache: "none",
-  });
+  const registration = await withTimeout(
+    navigator.serviceWorker.register(SW_PATH, {
+      scope: "/",
+      /* The worker is the one file that must never come from the HTTP cache.
+       * "all" let a stale copy pin the old config for the life of the browser. */
+      updateViaCache: "none",
+    }),
+    12000,
+    "The worker did not start. Reload the page.",
+  );
 
   /* Older builds registered /sw.js?v=N as its own registration, so a version
    * bump used to leave the old worker in control. One stable URL now, and the
@@ -214,7 +236,11 @@ async function boot() {
     }
   }, 2500);
 
-  await navigator.serviceWorker.ready;
+  await withTimeout(
+    navigator.serviceWorker.ready,
+    10000,
+    "The worker did not finish installing. Reload the page.",
+  );
   void registration;
   /* Controlled with nothing queued means the reset landed; arm the next one. */
   if (!registration.waiting && navigator.serviceWorker.controller) {
@@ -234,6 +260,7 @@ async function boot() {
   let controlled = navigator.serviceWorker.controller != null;
 
   if (!controlled) {
+    phase("claim");
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && reg.active) reg.active.postMessage("cove:claim");
@@ -254,6 +281,11 @@ async function boot() {
     return;
   }
   sessionStorage.removeItem("cove:reloaded");
+  try {
+    sessionStorage.removeItem("cove:retry");
+  } catch {
+    /* storage disabled */
+  }
 
   /*
    * Only now can the worker answer getPort. Mount the transport with a
@@ -262,6 +294,7 @@ async function boot() {
    */
   const mounted = await mountTransport(0);
   markBoot("transport");
+  phase("transport");
 
   if (!mounted) {
     transportUp = false;
@@ -345,13 +378,27 @@ function writePending(target) {
   }
 }
 
+let bootWatch = 0;
+
 function showBoot(target) {
   if (!els.boot) return;
   if (els.bootText) els.bootText.textContent = "starting " + hostOf(target);
+  if (els.bootRetry) els.bootRetry.hidden = true;
   els.boot.hidden = false;
+
+  /* After ten seconds the wait is a fault, not a phase. Say which phase and
+   * put a reload in reach, so a stuck page is one tap from recovering instead
+   * of a blank stare. */
+  clearTimeout(bootWatch);
+  bootWatch = setTimeout(() => {
+    if (!els.boot || els.boot.hidden) return;
+    if (els.bootText) els.bootText.textContent = "stuck at " + bootPhase;
+    if (els.bootRetry) els.bootRetry.hidden = false;
+  }, 10000);
 }
 
 function hideBoot() {
+  clearTimeout(bootWatch);
   if (els.boot) els.boot.hidden = true;
 }
 
@@ -512,7 +559,16 @@ async function beat() {
 
 function ensureReady() {
   if (!booting) {
-    booting = boot().catch((error) => {
+    /* Hard ceiling on the whole boot. Whatever hangs, the page recovers. */
+    booting = Promise.race([
+      boot(),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("The tunnel stopped at " + bootPhase + ". Reload the page.")),
+          25000,
+        ),
+      ),
+    ]).catch((error) => {
       booting = null;
       throw error;
     });
@@ -1339,6 +1395,10 @@ document.querySelectorAll(".shortcuts button[data-url]").forEach((button) => {
 });
 
 els.input.addEventListener("focus", () => els.input.select());
+
+if (els.bootRetry) {
+  els.bootRetry.addEventListener("click", () => location.reload());
+}
 
 els.newTab.addEventListener("click", newTabPage);
 els.home.addEventListener("click", newTabPage);
