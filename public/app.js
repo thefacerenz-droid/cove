@@ -12,6 +12,8 @@ const els = {
   newTab: document.getElementById("new-tab"),
   frames: document.getElementById("frames"),
   newtab: document.getElementById("newtab"),
+  boot: document.getElementById("boot"),
+  bootText: document.getElementById("boot-text"),
   newtabForm: document.getElementById("newtab-form"),
   newtabInput: document.getElementById("newtab-input"),
   form: document.getElementById("open-form"),
@@ -277,23 +279,60 @@ function handoffPath() {
 }
 
 const PENDING_KEY = "cove:pending";
+const PENDING_TTL = 120000;
 let pendingTarget = null;
 
 function readPending() {
+  let raw = null;
   try {
-    return sessionStorage.getItem(PENDING_KEY);
+    raw = sessionStorage.getItem(PENDING_KEY);
   } catch {
     return null;
   }
+  if (!raw) return null;
+
+  let target = raw;
+  let at = 0;
+  try {
+    const data = JSON.parse(raw);
+    if (data && typeof data === "object") {
+      target = data.target || null;
+      at = Number(data.at) || 0;
+    }
+  } catch {
+    /* an older plain-string claim */
+  }
+
+  /* A claim that never opened a tab is a dead end, not a destination. Let it
+   * expire instead of hiding the landing screen forever. */
+  if (!target || !at || Date.now() - at > PENDING_TTL) {
+    try {
+      sessionStorage.removeItem(PENDING_KEY);
+    } catch {
+      /* storage disabled */
+    }
+    return null;
+  }
+  return target;
 }
 
 function writePending(target) {
   try {
-    if (target) sessionStorage.setItem(PENDING_KEY, target);
+    if (target) sessionStorage.setItem(PENDING_KEY, JSON.stringify({ target, at: Date.now() }));
     else sessionStorage.removeItem(PENDING_KEY);
   } catch {
     /* storage disabled; the tab still opens on this document */
   }
+}
+
+function showBoot(target) {
+  if (!els.boot) return;
+  if (els.bootText) els.bootText.textContent = "starting " + hostOf(target);
+  els.boot.hidden = false;
+}
+
+function hideBoot() {
+  if (els.boot) els.boot.hidden = true;
 }
 
 function claimHandoff() {
@@ -328,6 +367,7 @@ function claimHandoff() {
   activeId = null;
   loadingId = null;
   document.body.classList.add("is-loading");
+  showBoot(target);
   return true;
 }
 
@@ -344,6 +384,7 @@ function flushHandoff(attempt = 0) {
     pendingTarget = null;
     writePending(null);
     document.body.classList.remove("is-loading");
+    hideBoot();
     renderTabs();
     activateTab(null);
     els.newtabInput.value = target;
@@ -355,6 +396,7 @@ function flushHandoff(attempt = 0) {
   pendingTarget = null;
   writePending(null);
   document.body.classList.remove("is-loading");
+  hideBoot();
   createTab(target);
 }
 
@@ -1323,5 +1365,17 @@ ensureReady()
   })
   .catch((error) => {
     console.warn("[cove]", error);
+    /* A claim that cannot open is not a destination; release it so the next
+     * load shows the landing instead of a blank viewport. */
+    if (pendingTarget) {
+      const target = pendingTarget;
+      pendingTarget = null;
+      writePending(null);
+      document.body.classList.remove("is-loading");
+      hideBoot();
+      renderTabs();
+      activateTab(null);
+      els.newtabInput.value = target;
+    }
     say(error?.message || "The tunnel is not ready. Refresh and try again.", "error");
   });

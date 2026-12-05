@@ -495,6 +495,44 @@ body.is-loading .loadbar::after {
   display: block;
 }
 
+/* ---------- boot state ---------- */
+
+/*
+ * Shown while a handed-off destination waits for the transport. Without it the
+ * viewport is a blank pane and the page reads as broken.
+ */
+.boot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.boot[hidden] {
+  display: none;
+}
+
+.boot-inner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.boot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: blink 1.1s steps(2, end) infinite;
+}
+
 /* ---------- new tab page ---------- */
 
 .newtab {
