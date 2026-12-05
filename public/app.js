@@ -263,20 +263,20 @@ async function boot() {
  * path attached, and the tab is opened once the worker is actually live.
  * Opening a frame before that is what produced a dead page in the first place.
  */
-function openFromQuery(attempt = 0) {
-  let raw = null;
+function handoffPath() {
   try {
-    raw = new URL(location.href).searchParams.get("open");
+    return new URL(location.href).searchParams.get("open");
   } catch {
-    return;
+    return null;
   }
-  if (!raw) return;
+}
 
-  try {
-    history.replaceState(null, "", "/");
-  } catch {
-    /* the hash stays; harmless */
-  }
+let handoffDone = false;
+
+function openFromQuery(attempt = 0) {
+  if (handoffDone) return;
+  const raw = handoffPath();
+  if (!raw) return;
 
   const path = raw.startsWith(PREFIX) ? raw.slice(PREFIX.length) : raw;
   const target = __uv$config.decodeUrl(path);
@@ -285,7 +285,17 @@ function openFromQuery(attempt = 0) {
     if (attempt < 25) setTimeout(() => openFromQuery(attempt + 1), 400);
     return;
   }
-  createTab(target);
+
+  handoffDone = true;
+  try {
+    history.replaceState(null, "", "/");
+  } catch {
+    /* the query stays; harmless */
+  }
+
+  const existing = tabs.find((t) => t.url === target);
+  if (existing) activateTab(existing.id);
+  else createTab(target);
 }
 
 let transportUp = false;
@@ -975,6 +985,10 @@ function save() {
 }
 
 function restore() {
+  /* A handed-off /cove/ path is the tab; restoring the session on top of it
+   * is what produced two tabs for one navigation. */
+  if (handoffPath()) return false;
+
   let data = null;
   try {
     data = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
@@ -1226,7 +1240,9 @@ setInterval(() => {
 const restored = restore();
 if (!restored) {
   renderTabs();
-  activateTab(null);
+  /* A handed-off /cove/ path becomes the first tab; showing the new-tab
+   * screen first and then replacing it is the flash. */
+  if (!handoffPath()) activateTab(null);
 }
 
 ensureReady()

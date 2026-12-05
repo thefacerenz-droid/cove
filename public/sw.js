@@ -335,6 +335,50 @@ async function serveRange(request, done) {
   return sliced;
 }
 
+/* The worker can be in control before the page has handed it a transport.
+ * Ultraviolet then answers with its own 500 page and the tab is stuck on it.
+ * A navigation in that state belongs back at the shell, which mounts the
+ * transport and opens the tab properly. */
+function handback(request) {
+  if (request.destination === "iframe") {
+    /* A frame cannot be redirected to the shell without loading the shell
+     * inside itself. Ask again in a moment: the transport is mounted by then. */
+    return new Response(
+      "<!doctype html><meta charset=utf-8><title>Starting</title>" +
+        "<script>setTimeout(function(){location.reload()},1500)<\/script>",
+      {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      },
+    );
+  }
+  let path = "/";
+  try {
+    const url = new URL(request.url);
+    path = url.pathname + url.search;
+  } catch {
+    /* keep the root */
+  }
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: "/?open=" + encodeURIComponent(path),
+      "cache-control": "no-store",
+    },
+  });
+}
+
+async function transportMissing(response, request) {
+  if (!response || response.status !== 500) return false;
+  if (request.destination !== "document" && request.destination !== "iframe") return false;
+  try {
+    const text = await response.clone().text();
+    return /invalid MessagePort|Error processing your request/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
 async function proxy(event, done) {
   const request = event.request;
   const get = request.method === "GET";
@@ -369,7 +413,15 @@ async function proxy(event, done) {
     response = clean(await uv.fetch({ request }));
   } catch (error) {
     done();
+    if (request.destination === "document" || request.destination === "iframe") {
+      if (/MessagePort|invalid client/i.test(String(error))) return handback(request);
+    }
     throw error;
+  }
+
+  if (await transportMissing(response, request)) {
+    done();
+    return handback(request);
   }
 
   if (asset && response && response.status === 200 && response.body !== null) {
