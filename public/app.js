@@ -1,11 +1,25 @@
 "use strict";
 
+/*
+ * The shell is a top-level document. If this copy is running inside a frame,
+ * something proxied our own root: booting here would build tabs inside a tab,
+ * register a second worker and proxy the shell again. Stop before any of that.
+ */
+if (window.top !== window.self) {
+  document.documentElement.innerHTML =
+    '<body style="margin:0;height:100%;display:flex;align-items:center;justify-content:center;' +
+    "background:#0b0b0c;color:#61616a;font:11px/1.4 ui-monospace,Menlo,monospace;" +
+    'letter-spacing:.08em;text-transform:uppercase">starting</body>';
+  throw new Error("shell inside a frame");
+}
+
 const SW_PATH = "/sw.js";
 const TRANSPORT = "/epoxy/index.mjs?v=31";
 const WISP_PATH = "/wisp/";
 const SESSION_KEY = "cove:tabs";
 const PREFIX = __uv$config.prefix;
 const MAX_RESTORE = 6;
+const MAX_TABS = 12;
 
 const els = {
   tabstrip: document.getElementById("tabstrip"),
@@ -346,7 +360,7 @@ function claimHandoff() {
   }
 
   if (!target) target = readPending();
-  if (!target || !/^https?:\/\//i.test(target)) return false;
+  if (!target || !/^https?:\/\//i.test(target) || isSelf(target)) return false;
 
   writePending(target);
   pendingTarget = target;
@@ -577,6 +591,7 @@ function endLoad(tab) {
 }
 
 function pointAt(tab, url) {
+  if (!url || isSelf(url)) return;
   tab.url = url;
   tab.title = hostOf(url);
   tab.favicon = null;
@@ -625,6 +640,15 @@ function kick(tab, attempt = 0) {
 }
 
 function createTab(url, options = {}) {
+  /* This origin is the shell. A tab for it would proxy the shell into itself. */
+  if (!url || isSelf(url)) return null;
+
+  /* A runaway page can ask for tabs faster than anyone can close them. */
+  if (tabs.length >= MAX_TABS) {
+    say("Too many tabs open. Close one first.", "error");
+    return null;
+  }
+
   /* Two callers can ask for the same tab in the same beat: a handoff plus a
    * restored session, a form submit plus a click handler. One tab is enough. */
   const now = Date.now();
@@ -792,6 +816,52 @@ function cycleTab(delta) {
   activateTab(tabs[next].id);
 }
 
+/* This origin is the shell, never a destination. Proxying it would load the
+ * shell inside itself and the shell would proxy its own root again. */
+function isSelf(url) {
+  try {
+    return new URL(url, location.href).origin === location.origin;
+  } catch {
+    return true;
+  }
+}
+
+/*
+ * A frame landed on this origin. That happens when a /cove/ navigation misses
+ * the worker and the server hands the path back. Proxying the landing URL is
+ * the loop that fills the tab strip, so recover the real destination from
+ * ?open= and fall back to the tab's last good URL.
+ */
+function recoverEscape(tab, href) {
+  let target = null;
+
+  try {
+    const open = new URL(href).searchParams.get("open");
+    if (open) {
+      const path = open.startsWith(PREFIX) ? open.slice(PREFIX.length) : open;
+      const decoded = __uv$config.decodeUrl(path);
+      if (decoded && /^https?:\/\//i.test(decoded) && !isSelf(decoded)) target = decoded;
+    }
+  } catch {
+    /* not a URL we can read */
+  }
+
+  if (!target && tab.url && !isSelf(tab.url)) target = tab.url;
+
+  if (!target) {
+    endLoad(tab);
+    try {
+      tab.frame.src = "about:blank";
+    } catch {
+      /* the frame is already gone */
+    }
+    say("That link pointed back at the shell.", "error");
+    return;
+  }
+
+  pointAt(tab, target);
+}
+
 /*
  * A proxied page is always same-origin with the shell. A load that yields no
  * document means the frame went straight to the origin, so pull it back.
@@ -823,10 +893,10 @@ function handleFrameLoad(tab) {
   bindFrame(tab, doc);
 
   /*
-   * A navigation that slipped out of the prefix lands on this origin, where
-   * the only thing to find is the shell's 404. Pull it back through the proxy
-   * using the URL the frame actually asked for. The worker's own files are
-   * exempt: those are meant to load from this origin.
+   * A navigation that slipped out of the prefix lands on this origin. That is
+   * never a destination. The server puts the requested path in ?open= when it
+   * hands a miss back, so the real target is still recoverable. The worker's
+   * own files are exempt: those belong on this origin.
    */
   try {
     const loc = tab.frame.contentWindow.location;
@@ -837,7 +907,7 @@ function handleFrameLoad(tab) {
         loc.pathname,
       )
     ) {
-      pointAt(tab, loc.origin + loc.pathname + loc.search + loc.hash);
+      recoverEscape(tab, loc.href);
       return;
     }
   } catch {
@@ -1120,7 +1190,9 @@ function save() {
       SESSION_KEY,
       JSON.stringify({
         active: tabs.findIndex((t) => t.id === activeId),
-        tabs: tabs.map((t) => ({ url: t.url, title: t.title })),
+        /* A tab parked on the shell's own origin is a dead end. Never write it
+         * back: that is how a bad navigation outlived the page that made it. */
+        tabs: tabs.filter((t) => t.url && !isSelf(t.url)).map((t) => ({ url: t.url, title: t.title })),
       }),
     );
   } catch {
@@ -1147,7 +1219,9 @@ function restore() {
 
   for (const entry of data.tabs.slice(0, MAX_RESTORE)) {
     if (!entry || typeof entry.url !== "string" || !entry.url) continue;
+    if (isSelf(entry.url)) continue;
     const tab = createTab(entry.url, { activate: false, defer: true });
+    if (!tab) continue;
     if (typeof entry.title === "string" && entry.title) tab.title = entry.title;
     added++;
   }
@@ -1193,6 +1267,11 @@ async function open(raw, options = {}) {
   if (!target) {
     say("Paste a link first.", "error");
     focusAddress();
+    return;
+  }
+
+  if (isSelf(target)) {
+    say("That is this page, not a site to open.", "error");
     return;
   }
 

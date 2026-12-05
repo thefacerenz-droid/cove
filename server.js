@@ -115,6 +115,27 @@ function registerHeavy() {
 
 registerHeavy();
 
+/*
+ * The page a /cove/ miss gets when it is not a top-level document. It asks
+ * again shortly; by then the worker owns the client and the same navigation
+ * is served by Ultraviolet. With a path it also upgrades itself to the shell
+ * handoff when it turns out nobody framed it.
+ */
+function retryPage(path) {
+  const open = path ? JSON.stringify(path) : "null";
+  return (
+    "<!doctype html><meta charset=utf-8><title>Starting</title>" +
+    "<style>html,body{height:100%;margin:0;background:#0b0b0c;color:#61616a;" +
+    "font:11px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase}" +
+    "body{display:flex;align-items:center;justify-content:center}</style>" +
+    "<div>starting</div><script>" +
+    "var p=" + open + ";" +
+    "if(p&&window.top===window.self){location.replace('/?open='+encodeURIComponent(p))}" +
+    "else{setTimeout(function(){location.reload()},1200)}" +
+    "<\/script>"
+  );
+}
+
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
 
@@ -173,13 +194,32 @@ app.use("/baremux/", express.static(baremuxPath, { maxAge: "1y", immutable: true
  * gap while an update swaps workers. Booting a second worker from inside that
  * page races the shell's own install and can loop. Hand the requested path to
  * the shell instead; it opens the tab once the worker is actually live.
+ *
+ * The exception is a frame. Redirecting a frame to the shell loads the shell
+ * inside itself, and the shell then proxies its own root, which loads another
+ * shell: the tab strip fills with the tunnel host and the page never settles.
+ * A framed miss gets a page that reloads itself until the worker owns it.
  */
 app.get(/^\/cove\//, (req, res) => {
-  res
-    .status(302)
-    .setHeader("Cache-Control", "no-store")
-    .location("/?open=" + encodeURIComponent(req.originalUrl))
-    .end();
+  const path = req.originalUrl;
+  const dest = String(req.get("sec-fetch-dest") || "").toLowerCase();
+  const framed = dest === "iframe" || dest === "frame" || dest === "embed" || dest === "object";
+
+  res.setHeader("Cache-Control", "no-store");
+
+  if (framed) {
+    res.status(200).type("html").send(retryPage());
+    return;
+  }
+
+  if (dest === "document") {
+    res.status(302).location("/?open=" + encodeURIComponent(path)).end();
+    return;
+  }
+
+  /* No Sec-Fetch-Dest (older Safari). Decide in the document itself: a
+   * top-level view becomes the shell handoff, a frame retries in place. */
+  res.status(200).type("html").send(retryPage(path));
 });
 app.use((_req, res) => {
   res.status(404).sendFile(join(publicDir, "404.html"));
