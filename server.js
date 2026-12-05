@@ -95,7 +95,7 @@ function registerHeavy() {
   heavyFile("/uv/uv.client.js", join(publicDir, "uv", "uv.client.js"), js);
   heavyFile("/uv/uv.config.js", join(publicDir, "uv", "uv.config.js"), js);
   heavyFile("/uv/uv.handler.js", join(uvPath, "uv.handler.js"), js);
-  heavyFile("/uv/uv.sw.js", join(uvPath, "uv.sw.js"), js);
+  heavyFile("/uv/uv.sw.js", join(publicDir, "uv", "uv.sw.js"), js);
   heavyFile("/app.js", join(publicDir, "app.js"), js);
   heavyFile("/muxhost.js", join(publicDir, "muxhost.js"), js);
   heavyFile("/style.css", join(publicDir, "style.css"), "text/css; charset=utf-8");

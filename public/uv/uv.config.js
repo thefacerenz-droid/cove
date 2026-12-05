@@ -31,9 +31,23 @@
     encodeUrl: xor.encode,
     decodeUrl: xor.decode,
     handler: "/uv/uv.handler.js?v=37",
-    client: "/uv/uv.client.js?v=37",
+    client: "/uv/uv.client.js?v=38",
     bundle: "/uv/uv.bundle.js?v=41",
-    config: "/uv/uv.config.js?v=42",
-    sw: "/uv/uv.sw.js?v=37",
+    config: "/uv/uv.config.js?v=46",
+    sw: "/uv/uv.sw.js?v=38",
+    /*
+     * Runs before the proxied page's own scripts. A modal alert freezes the
+     * whole shell until someone taps OK, and on a tablet nobody is watching
+     * the console. Errors still land in the console with their stack.
+     */
+    inject: [
+      {
+        host: ".*",
+        injectTo: "head",
+        html:
+          "<script>window.alert=function(m){console.error('[cove] alert:',m&&m.stack?m.stack:String(m))};" +
+          "window.onerror=function(m,s,l,c,e){console.error('[cove] error:',m,'@',s+':'+l+':'+c,e&&e.stack?e.stack:'');};</script>",
+      },
+    ],
   };
 })();

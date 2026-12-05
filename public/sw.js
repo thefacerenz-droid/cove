@@ -1,9 +1,25 @@
 /* Cove - root service worker. Only proxy traffic is intercepted. */
 importScripts("/uv/uv.bundle.js?v=41");
-importScripts("/uv/uv.config.js?v=42");
+importScripts("/uv/uv.config.js?v=46");
 importScripts(__uv$config.sw);
 
 const uv = new UVServiceWorker();
+
+/* Diagnostics: the page asks the worker which config it actually loaded. */
+self.addEventListener("message", (event) => {
+  if (event.data === "cove:skip") {
+    self.skipWaiting();
+    return;
+  }
+  if (event.data !== "cove:config") return;
+  const payload = {
+    type: "cove:config",
+    inject: Array.isArray(__uv$config.inject) ? __uv$config.inject.length : 0,
+    config: __uv$config.config,
+  };
+  if (event.ports && event.ports[0]) event.ports[0].postMessage(payload);
+  else if (event.source) event.source.postMessage(payload);
+});
 
 /*
  * Proxied responses can land in the browser's HTTP cache with the origin's
@@ -11,7 +27,7 @@ const uv = new UVServiceWorker();
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v35";
+const CACHE_NAME = "cove-assets-v36";
 const ASSET_TYPES = new Set([
   "style",
   "script",
@@ -139,11 +155,12 @@ function clean(response) {
   const headers = new Headers(response.headers);
   let changed = false;
 
-  if (headers.has("content-encoding")) {
-    headers.delete("content-encoding");
-    headers.delete("content-length");
-    changed = true;
-  }
+  /*
+   * content-encoding and content-length stay. The proxy hands back the origin's
+   * bytes untouched, so the browser still has to decode them; deleting the
+   * header made pre-compressed assets (Unity .unityweb, .br bundles) arrive as
+   * raw gzip and fail to parse.
+   */
 
   for (const name of STRIP) {
     if (headers.has(name)) {
@@ -183,8 +200,11 @@ async function proxy(event, done) {
     if (found) {
       /* Stale-while-revalidate: paint from the worker cache on the same tick,
        * then swap the entry in the background. Repeat visits stop crossing the
-       * tunnel for CSS, JS, fonts and icons. */
+       * tunnel for CSS, JS, fonts and icons. Every path must settle the
+       * waitUntil or the worker stays pinned and the next version cannot
+       * activate. */
       if (!found.fresh) done(refresh(request));
+      else done();
       return found.hit;
     }
   }

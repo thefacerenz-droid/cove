@@ -27,13 +27,23 @@ const els = {
   home: document.getElementById("nav-home"),
 };
 
-const connection = (() => {
+/*
+ * A SharedWorker instance is keyed by its URL. If one ever starts badly (a
+ * failed module import leaves a dead instance bound to that URL for the life
+ * of the tab) every later handshake fails until the URL changes. The version
+ * is part of the key, so a bad instance is abandoned instead of inherited.
+ */
+const WORKER = "/baremux/worker.js?v=35";
+
+function makeConnection(bust = "") {
   try {
-    return new BareMux.BareMuxConnection("/baremux/worker.js?v=31");
+    return new BareMux.BareMuxConnection(WORKER + bust);
   } catch {
     return null;
   }
-})();
+}
+
+let connection = makeConnection();
 
 let booting = null;
 let ready = false;
@@ -42,6 +52,25 @@ const bootStart = performance.now();
 function markBoot(phase) {
   window.__cove = window.__cove || {};
   window.__cove[phase] = Math.round(performance.now() - bootStart);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* Resolves true once the worker controls this page, or false on timeout. */
+function whenControlled(ms) {
+  if (navigator.serviceWorker.controller) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+      resolve(value);
+    };
+    const onChange = () => finish(true);
+    const timer = setTimeout(() => finish(!!navigator.serviceWorker.controller), ms);
+    navigator.serviceWorker.addEventListener("controllerchange", onChange);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -87,17 +116,17 @@ async function boot() {
 
   setStatus("connecting", "connecting");
 
-  /* The transport module is 1.7 MB. Start it while the worker installs so the
-   * download and the service-worker handshake overlap instead of stacking. */
-  const transport = (async () => {
-    if ((await connection.getTransport()) === TRANSPORT) return;
-    await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
-  })();
-  transport.catch(() => {});
+  /* Pull the transport module while the worker installs. It is 1.7 MB and it
+   * has to be in the HTTP cache before the port handshake, but it must not be
+   * mounted yet: setTransport asks the service worker for a port, and an
+   * uncontrolled page has nobody to answer that request. It hangs forever. */
+  fetch(TRANSPORT, { cache: "force-cache" }).catch(() => {});
 
   const registration = await navigator.serviceWorker.register(SW_PATH, {
     scope: "/",
-    updateViaCache: "all",
+    /* The worker is the one file that must never come from the HTTP cache.
+     * "all" let a stale copy pin the old config for the life of the browser. */
+    updateViaCache: "none",
   });
 
   /* Older builds registered /sw.js?v=N as its own registration, so a version
@@ -109,22 +138,130 @@ async function boot() {
     }
   }
 
+  /* A worker that installs while this page is open sits in "waiting" until
+   * every tab closes. Ask it to take over now; the next proxied document is
+   * then served by the current config. */
+  const promote = (worker) => {
+    if (!worker) return;
+    if (worker.state === "installed") worker.postMessage("cove:skip");
+    else worker.addEventListener("statechange", () => {
+      if (worker.state === "installed") worker.postMessage("cove:skip");
+    });
+  };
+  promote(registration.waiting);
+  registration.addEventListener("updatefound", () => promote(registration.installing));
+
   await navigator.serviceWorker.ready;
   void registration;
   markBoot("worker");
 
-  await transport;
-  markBoot("transport");
+  /*
+   * The transport asks the worker for a port. If the page is not controlled
+   * yet, that handshake has nobody to answer and never settles. Wait for
+   * control (a first visit, or a worker that was just replaced), but never
+   * longer than a few seconds.
+   */
+  /*
+   * The transport asks the worker for a port. If the page is not controlled
+   * yet, that handshake has nobody to answer and never settles. A cold install
+   * has to download the 1.7 MB bundle first, so give it room, then fall back
+   * to one reload if the claim never lands.
+   */
+  let controlled = await whenControlled(4000);
+  if (!controlled) controlled = await whenControlled(12000);
+  markBoot("control");
+
+  if (!controlled) {
+    if (!sessionStorage.getItem("cove:reloaded")) {
+      sessionStorage.setItem("cove:reloaded", "1");
+      location.reload();
+      return;
+    }
+    setStatus("offline", "reload");
+    return;
+  }
+  sessionStorage.removeItem("cove:reloaded");
 
   /*
-   * Ready means the worker owns the page and the transport is mounted. The
-   * first navigation doubles as the port probe, so boot does not wait on a
-   * throwaway round trip through the tunnel. A dead port is caught by kick().
+   * Only now can the worker answer getPort. Mount the transport with a
+   * timeout and a few retries: a handshake that lands on a dead port is the
+   * single failure that makes every proxied navigation return 500.
    */
-  setStatus("online", "online");
+  const mounted = await mountTransport(0);
+  markBoot("transport");
+
+  if (!mounted) {
+    transportUp = false;
+    retryTransport(0);
+  }
+
+  /*
+   * Ready means the worker owns the page. When the transport landed late,
+   * reviveFrames() pulls whatever 500'd in the meantime.
+   */
+  setStatus(mounted ? "online" : "connecting", mounted ? "online" : "connecting");
   ready = true;
   markBoot("ready");
   startKeepalive();
+}
+
+let transportUp = false;
+
+async function mountTransport(attempt) {
+  if (transportUp) return true;
+  if (!connection) return false;
+  try {
+    if ((await connection.getTransport()) === TRANSPORT) {
+      transportUp = true;
+      return true;
+    }
+    await Promise.race([
+      connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]),
+      sleep(4500).then(() => {
+        throw new Error("transport timeout");
+      }),
+    ]);
+    transportUp = true;
+    return true;
+  } catch {
+    if (attempt >= 2) return false;
+    /* New URL, new worker instance: a wedged one is left behind. */
+    connection = makeConnection("&b=" + Date.now());
+    await sleep(600);
+    return mountTransport(attempt + 1);
+  }
+}
+
+function retryTransport(attempt) {
+  setTimeout(async () => {
+    if (transportUp) return;
+    connection = makeConnection("&b=" + Date.now());
+    if (await mountTransport(0)) {
+      setStatus("online", "online");
+      reviveFrames();
+      return;
+    }
+    if (attempt < 12) retryTransport(attempt + 1);
+    else setStatus("offline", "no tunnel");
+  }, 2500);
+}
+
+/* Re-point frames that were served the proxy's error page. A working page is
+ * left alone; only the shell's own failure states get pulled again. */
+function reviveFrames() {
+  for (const tab of tabs) {
+    let title = "";
+    let head = "";
+    try {
+      title = tab.frame.contentDocument?.title || "";
+      head = (tab.frame.contentDocument?.body?.textContent || "").slice(0, 5);
+    } catch {
+      title = "";
+    }
+    if (!tab.frame.src || title === "Error" || title === "Not found - Cove" || head === "cove:") {
+      tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
+    }
+  }
 }
 
 /*
@@ -149,11 +286,8 @@ async function beat() {
       signal: ctrl.signal,
     });
   } catch {
-    try {
-      if (connection) await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
-    } catch {
-      /* wisp offline — the next tick retries */
-    }
+    transportUp = false;
+    await mountTransport(0).catch(() => {});
   } finally {
     clearTimeout(timer);
   }
@@ -301,9 +435,15 @@ function createTab(url, options = {}) {
    */
   frame.setAttribute(
     "sandbox",
-    "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock allow-presentation",
+    "allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-presentation",
   );
-  frame.setAttribute("referrerpolicy", "no-referrer");
+  /*
+ * Send the origin as referrer. Unity builds read document.referrer to decide
+ * whether they are embedded on a different host; an empty referrer makes the
+ * azgames wrapper blank out its own config and the loader dies before the
+ * first asset request. Cross-origin still gets only the origin, never the path.
+ */
+frame.setAttribute("referrerpolicy", "origin");
   frame.allowFullscreen = true;
   els.frames.appendChild(frame);
 
@@ -504,6 +644,16 @@ function bindFrame(tab, doc) {
     };
   } catch {
     /* native open stays, the sandbox still refuses the window */
+  }
+
+  /* A proxied page that calls alert() freezes the whole shell until someone
+   * taps OK. Route it to the console instead; the message is still there. */
+  try {
+    win.alert = function coveAlert(message) {
+      console.error("[cove] alert:", message && message.stack ? message.stack : String(message));
+    };
+  } catch {
+    /* keep the native alert */
   }
 }
 
@@ -899,6 +1049,25 @@ els.cloak.addEventListener("click", () => {
 });
 
 renderCloak();
+
+/*
+ * A page whose load event never fires (a hanging ad request holds it open)
+ * would keep native alert() and window.open(). Bind every document as soon as
+ * it is interactive, and again whenever the frame swaps documents.
+ */
+setInterval(() => {
+  for (const tab of tabs) {
+    let doc = null;
+    try {
+      doc = tab.frame.contentDocument;
+    } catch {
+      continue;
+    }
+    if (!doc || doc === tab.boundDoc || doc.readyState === "loading") continue;
+    tab.boundDoc = doc;
+    bindFrame(tab, doc);
+  }
+}, 250);
 
 const restored = restore();
 if (!restored) {
