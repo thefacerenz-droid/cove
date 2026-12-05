@@ -32,8 +32,8 @@
     decodeUrl: xor.decode,
     handler: "/uv/uv.handler.js?v=37",
     client: "/uv/uv.client.js?v=37",
-    bundle: "/uv/uv.bundle.js?v=37",
-    config: "/uv/uv.config.js?v=37",
+    bundle: "/uv/uv.bundle.js?v=41",
+    config: "/uv/uv.config.js?v=42",
     sw: "/uv/uv.sw.js?v=37",
   };
 })();

@@ -37,6 +37,12 @@ const connection = (() => {
 
 let booting = null;
 let ready = false;
+const bootStart = performance.now();
+
+function markBoot(phase) {
+  window.__cove = window.__cove || {};
+  window.__cove[phase] = Math.round(performance.now() - bootStart);
+}
 
 /* ------------------------------------------------------------------ */
 /* connection                                                          */
@@ -105,43 +111,20 @@ async function boot() {
 
   await navigator.serviceWorker.ready;
   void registration;
+  markBoot("worker");
 
   await transport;
-  await warmup();
+  markBoot("transport");
 
+  /*
+   * Ready means the worker owns the page and the transport is mounted. The
+   * first navigation doubles as the port probe, so boot does not wait on a
+   * throwaway round trip through the tunnel. A dead port is caught by kick().
+   */
   setStatus("online", "online");
   ready = true;
+  markBoot("ready");
   startKeepalive();
-}
-
-/*
- * A freshly started SharedWorker can miss the first port handshake, which
- * leaves proxied navigations waiting on a dead port. Push one real request
- * through the tunnel before anything else uses it, and re-arm the transport
- * if it does not answer.
- */
-async function warmup() {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    try {
-      const res = await fetch(PREFIX + __uv$config.encodeUrl("https://example.com/"), {
-        cache: "no-store",
-        signal: ctrl.signal,
-      });
-      if (res.status > 0) return true;
-    } catch {
-      /* port dead or wisp cold - retry below */
-    } finally {
-      clearTimeout(timer);
-    }
-    try {
-      await connection.setTransport(TRANSPORT, [{ wisp: wispUrl() }]);
-    } catch {
-      /* next attempt retries the handshake */
-    }
-  }
-  return false;
 }
 
 /*
@@ -267,20 +250,39 @@ function pointAt(tab, url) {
 }
 
 /*
- * A proxied navigation that never starts leaves the frame on about:blank and
- * the tab spinning forever. Give it one clean second chance.
+ * A freshly started SharedWorker can miss the first port handshake. That is
+ * cheaper to absorb at the frame than at boot: a navigation that lands on
+ * about:blank or on the worker's error page gets one clean re-point.
  */
-function kick(tab) {
+function kick(tab, attempt = 0) {
+  const delay = attempt === 0 ? 2200 : 4500;
   setTimeout(() => {
-    let stuck = false;
+    if (!tabs.includes(tab)) return;
+
+    let href = null;
+    let head = "";
+    let title = "";
     try {
-      stuck = tab.frame.contentWindow.location.href === "about:blank";
+      href = tab.frame.contentWindow.location.href;
+      head = (tab.frame.contentDocument?.body?.textContent || "").slice(0, 5);
+      title = tab.frame.contentDocument?.title || "";
     } catch {
-      stuck = false;
+      href = null;
     }
-    if (!stuck || !tabs.includes(tab)) return;
+
+    /* about:blank is a navigation that never started. The other two are what
+     * the shell sees when the worker was not in control yet. */
+    const stuck =
+      !href ||
+      href === "about:blank" ||
+      head === "cove:" ||
+      title === "Not found — Cove" ||
+      title === "Error";
+    if (!stuck || attempt >= 2) return;
+
     tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
-  }, 7000);
+    kick(tab, attempt + 1);
+  }, delay);
 }
 
 function createTab(url, options = {}) {
@@ -292,6 +294,16 @@ function createTab(url, options = {}) {
     "allow",
     "clipboard-write; fullscreen; autoplay; encrypted-media; picture-in-picture",
   );
+  /*
+   * No allow-popups and no allow-top-navigation. A proxied page cannot open a
+   * real browser tab, and it cannot navigate the shell out from under itself.
+   * Clicks that wanted a new window get routed back into the frame instead.
+   */
+  frame.setAttribute(
+    "sandbox",
+    "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock allow-presentation",
+  );
+  frame.setAttribute("referrerpolicy", "no-referrer");
   frame.allowFullscreen = true;
   els.frames.appendChild(frame);
 
@@ -304,7 +316,7 @@ function createTab(url, options = {}) {
     pending: options.defer === true,
   };
 
-  frame.addEventListener("load", () => onFrameLoad(tab));
+  frame.addEventListener("load", () => handleFrameLoad(tab));
   tabs.push(tab);
 
   if (!tab.pending) pointAt(tab, url);
@@ -317,12 +329,17 @@ function createTab(url, options = {}) {
   return tab;
 }
 
+function flushTab(tab) {
+  if (!tab.pending) return;
+  tab.pending = false;
+  pointAt(tab, tab.url);
+}
+
+/* Only the visible tab loads at boot. Restored background tabs stay cold until
+ * they are selected, so six restored frames no longer fight for the tunnel. */
 function flushPending() {
-  for (const tab of tabs) {
-    if (!tab.pending) continue;
-    tab.pending = false;
-    pointAt(tab, tab.url);
-  }
+  const tab = tabs.find((t) => t.id === activeId);
+  if (tab) flushTab(tab);
 }
 
 function activateTab(id) {
@@ -333,6 +350,8 @@ function activateTab(id) {
   }
 
   const tab = tabs.find((t) => t.id === id) || null;
+  if (tab && tab.pending && ready) flushTab(tab);
+
   els.newtab.hidden = tab !== null;
   els.input.value = tab ? tab.url : "";
   setLoading(loadingId !== null && loadingId === id);
@@ -369,6 +388,123 @@ function cycleTab(delta) {
   const from = index < 0 ? 0 : index;
   const next = (from + delta + tabs.length) % tabs.length;
   activateTab(tabs[next].id);
+}
+
+/*
+ * A proxied page is always same-origin with the shell. A load that yields no
+ * document means the frame went straight to the origin, so pull it back.
+ */
+function handleFrameLoad(tab) {
+  let doc = null;
+  try {
+    doc = tab.frame.contentDocument;
+  } catch {
+    doc = null;
+  }
+
+  if (!doc) {
+    /* A page that keeps trying to leave on every load would bounce forever.
+     * Two pulls are enough; after that the tab holds its last proxied page. */
+    tab.escapes = (tab.escapes || 0) + 1;
+    if (tab.escapes > 2) {
+      say("That page tried to leave the proxy.", "error");
+      endLoad(tab);
+      return;
+    }
+    if (tabs.includes(tab) && tab.url) {
+      tab.frame.src = PREFIX + __uv$config.encodeUrl(tab.url);
+    }
+    return;
+  }
+
+  tab.escapes = 0;
+  bindFrame(tab, doc);
+  onFrameLoad(tab);
+}
+
+function absoluteOf(value, base) {
+  try {
+    return new URL(value, base).href;
+  } catch {
+    return null;
+  }
+}
+
+/* Everything that leaves this frame comes back through the proxy. */
+function routeThroughProxy(tab, absolute) {
+  if (!absolute) return;
+  const decoded = decodeTarget(absolute);
+  const dest = decoded || absolute;
+  if (!/^https?:\/\//i.test(dest)) return;
+  pointAt(tab, dest);
+}
+
+function onFrameClick(tab, event) {
+  if (event.defaultPrevented) return;
+  if (event.button && event.button !== 0 && event.button !== 1) return;
+
+  const link =
+    event.target && event.target.closest
+      ? event.target.closest("a[href], area[href]")
+      : null;
+  if (!link) return;
+
+  const raw = link.getAttribute("href");
+  if (!raw || raw.startsWith("#")) return;
+  if (/^(?:javascript|mailto|tel|blob):/i.test(raw)) return;
+
+  const target = (link.getAttribute("target") || "").toLowerCase();
+  const absolute = absoluteOf(raw, tab.url);
+  if (!absolute) return;
+
+  /* Same-frame proxied navigation: let the browser and the site's own router
+   * handle it. Everything else is ours. */
+  if (!target && absolute.startsWith(location.origin + PREFIX)) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  routeThroughProxy(tab, absolute);
+}
+
+function bindFrame(tab, doc) {
+  try {
+    if (doc.__coveBound) return;
+    doc.__coveBound = true;
+  } catch {
+    return;
+  }
+
+  doc.addEventListener("click", (event) => onFrameClick(tab, event), false);
+  doc.addEventListener(
+    "auxclick",
+    (event) => {
+      if (event.button === 1) onFrameClick(tab, event);
+    },
+    false,
+  );
+
+  /* A form aimed at a new window would be blocked by the sandbox and do
+   * nothing. Aim it back at this frame. */
+  doc.addEventListener(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (form && form.target && form.target !== "_self") form.target = "_self";
+    },
+    true,
+  );
+
+  const win = doc.defaultView;
+  if (!win) return;
+
+  try {
+    win.open = function coveOpen(url) {
+      if (url) routeThroughProxy(tab, absoluteOf(String(url), tab.url));
+      return null;
+    };
+  } catch {
+    /* native open stays, the sandbox still refuses the window */
+  }
 }
 
 function onFrameLoad(tab) {

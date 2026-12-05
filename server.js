@@ -1,5 +1,7 @@
 // Cove — web proxy server. Node 20+, ESM.
 import { createServer } from "node:http";
+import { readFileSync, statSync } from "node:fs";
+import { brotliCompressSync, gzipSync, constants as zlibConstants } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -54,6 +56,96 @@ app.get("/healthz", (_req, res) => {
 });
 
 const immutable = "public, max-age=31536000, immutable";
+
+/*
+ * The transport bundle is 1.7 MB and the UV bundles are another 450 KB. They
+ * are versioned and immutable, so they are compressed once at boot instead of
+ * on every cold visit. Brotli quality 11 on a fixed buffer costs a second of
+ * background CPU and saves most of the wire time.
+ */
+const heavy = new Map();
+
+function heavyFile(url, filePath, type) {
+  heavy.set(url, { filePath, type, br: null, gzip: null, raw: null });
+}
+
+function compressEntry(entry, quality = 11) {
+  try {
+    const raw = readFileSync(entry.filePath);
+    entry.raw = raw;
+    entry.mtimeMs = statSync(entry.filePath).mtimeMs;
+    entry.br = brotliCompressSync(raw, {
+      params: {
+        [zlibConstants.BROTLI_PARAM_QUALITY]: quality,
+        [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+      },
+    });
+    entry.gzip = gzipSync(raw, { level: 9 });
+  } catch {
+    entry.raw = null;
+  }
+}
+
+function registerHeavy() {
+  const js = "text/javascript; charset=utf-8";
+  heavyFile("/epoxy/index.mjs", join(epoxyPath, "index.mjs"), js);
+  heavyFile("/baremux/index.js", join(baremuxPath, "index.js"), js);
+  heavyFile("/baremux/worker.js", join(baremuxPath, "worker.js"), js);
+  heavyFile("/uv/uv.bundle.js", join(publicDir, "uv", "uv.bundle.js"), js);
+  heavyFile("/uv/uv.client.js", join(publicDir, "uv", "uv.client.js"), js);
+  heavyFile("/uv/uv.config.js", join(publicDir, "uv", "uv.config.js"), js);
+  heavyFile("/uv/uv.handler.js", join(uvPath, "uv.handler.js"), js);
+  heavyFile("/uv/uv.sw.js", join(uvPath, "uv.sw.js"), js);
+  heavyFile("/app.js", join(publicDir, "app.js"), js);
+  heavyFile("/muxhost.js", join(publicDir, "muxhost.js"), js);
+  heavyFile("/style.css", join(publicDir, "style.css"), "text/css; charset=utf-8");
+
+  setImmediate(() => {
+    for (const [url, entry] of heavy) {
+      compressEntry(entry);
+      if (!entry.raw) heavy.delete(url);
+    }
+    const saved = [...heavy.values()].reduce(
+      (sum, entry) => sum + (entry.raw ? entry.raw.length : 0),
+      0,
+    );
+    console.log(`[cove] precompressed ${heavy.size} files (${Math.round(saved / 1024)} KB raw)`);
+  });
+}
+
+registerHeavy();
+
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+
+  const entry = heavy.get(req.path);
+  if (!entry || !entry.raw) return next();
+
+  /* A file changed after boot (an edit, a pull). Serve it from the static
+   * handler and rebuild the compressed copy in the background. */
+  try {
+    if (statSync(entry.filePath).mtimeMs !== entry.mtimeMs) {
+      entry.raw = null;
+      setImmediate(() => compressEntry(entry, 6));
+      return next();
+    }
+  } catch {
+    return next();
+  }
+
+  const accept = String(req.headers["accept-encoding"] || "");
+  const br = /\bbr\b/.test(accept);
+  const gzip = !br && /\bgzip\b/.test(accept);
+  const body = br ? entry.br : gzip ? entry.gzip : entry.raw;
+
+  res.setHeader("Content-Type", entry.type);
+  res.setHeader("Cache-Control", immutable);
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("Content-Length", String(body.length));
+  if (br) res.setHeader("Content-Encoding", "br");
+  else if (gzip) res.setHeader("Content-Encoding", "gzip");
+  res.end(req.method === "HEAD" ? undefined : body);
+});
 
 // App shell first, so our /uv/uv.config.js wins over the vendor copy.
 app.use(

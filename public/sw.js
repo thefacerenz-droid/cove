@@ -1,6 +1,6 @@
 /* Cove - root service worker. Only proxy traffic is intercepted. */
-importScripts("/uv/uv.bundle.js?v=37");
-importScripts("/uv/uv.config.js?v=37");
+importScripts("/uv/uv.bundle.js?v=41");
+importScripts("/uv/uv.config.js?v=42");
 importScripts(__uv$config.sw);
 
 const uv = new UVServiceWorker();
@@ -11,7 +11,7 @@ const uv = new UVServiceWorker();
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v34";
+const CACHE_NAME = "cove-assets-v35";
 const ASSET_TYPES = new Set([
   "style",
   "script",
@@ -51,11 +51,10 @@ function maxAgeOf(response) {
   return match ? Number(match[1]) : 0;
 }
 
-async function readCache(request) {
-  let cache;
-  let hit;
+async function lookup(request) {
+  let hit = null;
   try {
-    cache = await caches.open(CACHE_NAME);
+    const cache = await caches.open(CACHE_NAME);
     hit = await cache.match(request);
   } catch {
     return null;
@@ -66,16 +65,7 @@ async function readCache(request) {
   const stored = Number(hit.headers.get("x-cove-stored") || "0");
   const age = (Date.now() - stored) / 1000;
 
-  if (!maxAge || !stored || age > maxAge) {
-    try {
-      await cache.delete(request);
-    } catch {
-      /* cache is best effort */
-    }
-    return null;
-  }
-
-  return hit;
+  return { hit, fresh: maxAge > 0 && stored > 0 && age <= maxAge };
 }
 
 async function writeCache(request, response) {
@@ -171,32 +161,54 @@ function clean(response) {
   });
 }
 
-async function proxy(event, done) {
+/* Revalidate a stale entry without holding up the paint. */
+async function refresh(request) {
   try {
-    const request = event.request;
-    const get = request.method === "GET";
-    const asset = get && ASSET_TYPES.has(request.destination);
-
-    if (asset) {
-      const hit = await readCache(request);
-      if (hit) return hit;
+    const fresh = clean(await uv.fetch({ request }));
+    if (fresh && fresh.status === 200 && fresh.body !== null) {
+      await writeCache(request, fresh);
     }
+  } catch {
+    /* the stored copy keeps serving */
+  }
+}
 
+async function proxy(event, done) {
+  const request = event.request;
+  const get = request.method === "GET";
+  const asset = get && ASSET_TYPES.has(request.destination);
+
+  if (asset) {
+    const found = await lookup(request);
+    if (found) {
+      /* Stale-while-revalidate: paint from the worker cache on the same tick,
+       * then swap the entry in the background. Repeat visits stop crossing the
+       * tunnel for CSS, JS, fonts and icons. */
+      if (!found.fresh) done(refresh(request));
+      return found.hit;
+    }
+  }
+
+  let response;
+  try {
     /*
      * Never rebuild the request here. A rebuilt Request loses its destination
      * and mode, and Ultraviolet only rewrites HTML when the destination is
      * document or iframe. Rebuilding a navigation leaves the page unstyled.
      */
-    const response = clean(await uv.fetch({ request }));
+    response = clean(await uv.fetch({ request }));
+  } catch (error) {
+    done();
+    throw error;
+  }
 
-    if (asset && response && response.status === 200 && response.body !== null) {
-      done(writeCache(request, response.clone()));
-    }
-
-    return response;
-  } finally {
+  if (asset && response && response.status === 200 && response.body !== null) {
+    done(writeCache(request, response.clone()));
+  } else {
     done();
   }
+
+  return response;
 }
 
 self.addEventListener("fetch", (event) => {
