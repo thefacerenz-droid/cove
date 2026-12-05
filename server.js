@@ -37,7 +37,7 @@ WebSocketServer.prototype.handleUpgrade = function handleUpgradeCompressed(
 const here = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(here, "public");
 const port = Number.parseInt(process.env.PORT ?? "8787", 10);
-const host = process.env.HOST ?? "0.0.0.0";
+const host = process.env.HOST ?? "::";
 
 const app = express();
 app.disable("x-powered-by");
@@ -260,11 +260,24 @@ server.on("error", (error) => {
     console.error(`[cove] port ${port} is already in use`);
     process.exit(1);
   }
+  /* A host without IPv6 falls back to IPv4 rather than refusing to boot. */
+  if ((error.code === "EAFNOSUPPORT" || error.code === "EADDRNOTAVAIL") && host === "::") {
+    server.listen(port, "0.0.0.0", () => {
+      console.log(`[cove] listening on http://localhost:${port} (ipv4)`);
+    });
+    return;
+  }
   console.error("[cove] server error", error);
 });
 
+/*
+ * Bind dual-stack on purpose. cloudflared dials "localhost", which resolves to
+ * ::1 first on this machine, and an IPv4-only socket answers that with a
+ * refused connection. Every request that lost that race came back from the
+ * edge as 502 bad gateway.
+ */
 server.listen(port, host, () => {
-  console.log(`[cove] listening on http://localhost:${port}`);
+  console.log(`[cove] listening on http://localhost:${port} (${host})`);
 });
 
 let closing = false;
