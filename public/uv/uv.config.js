@@ -1,40 +1,40 @@
 /* Cove - Ultraviolet client config. Paths are absolute on purpose.
  *
- * The xor codec is inlined so the landing page does not have to download the
+ * The codec is inlined so the landing page does not have to download the
  * whole ultraviolet bundle just to encode a link. The service worker still
  * imports the bundle for UVServiceWorker.
  */
 (function () {
-  const xor = {
+  /*
+   * Readable codec. The stock xor codec turns every proxied path into an
+   * opaque string, and any site that locates its own tags with an attribute
+   * selector ("script[src*=player]") stops matching once src is rewritten.
+   * encodeURIComponent keeps the target legible inside the path, so those
+   * selectors keep finding what they are looking for.
+   */
+  const codec = {
     encode(value) {
-      if (!value) return value;
-      let out = "";
-      for (let i = 0; i < value.length; i++) {
-        out += i % 2 ? String.fromCharCode(value.charCodeAt(i) ^ 2) : value[i];
-      }
-      return encodeURIComponent(out);
+      return value ? encodeURIComponent(value) : value;
     },
     decode(value) {
       if (!value) return value;
-      const [path, ...search] = value.split("?");
-      const plain = decodeURIComponent(path);
-      let out = "";
-      for (let i = 0; i < plain.length; i++) {
-        out += i % 2 ? String.fromCharCode(plain.charCodeAt(i) ^ 2) : plain[i];
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
       }
-      return out + (search.length ? "?" + search.join("?") : "");
     },
   };
 
   self.__uv$config = {
     prefix: "/cove/",
-    encodeUrl: xor.encode,
-    decodeUrl: xor.decode,
+    encodeUrl: codec.encode,
+    decodeUrl: codec.decode,
     handler: "/uv/uv.handler.js?v=37",
-    client: "/uv/uv.client.js?v=38",
-    bundle: "/uv/uv.bundle.js?v=41",
-    config: "/uv/uv.config.js?v=46",
-    sw: "/uv/uv.sw.js?v=38",
+    client: "/uv/uv.client.js?v=39",
+    bundle: "/uv/uv.bundle.js?v=42",
+    config: "/uv/uv.config.js?v=51",
+    sw: "/uv/uv.sw.js?v=39",
     /*
      * Runs before the proxied page's own scripts. A modal alert freezes the
      * whole shell until someone taps OK, and on a tablet nobody is watching

@@ -53,6 +53,16 @@ const SW_PATCHES = [
     from: "importScripts(${i});",
     to: 'try{importScripts(${i});}catch(__coveWorkerClient){console.error("[cove] worker client:",__coveWorkerClient&&__coveWorkerClient.message);}',
   },
+  {
+    /* Player configs ship as escaped JSON inside an inline script:
+     * "https:\/\/cdn.example\/file.m3u8". The JS rewriter only recognises a
+     * literal https:// so those media URLs stayed absolute and the player
+     * fetched them cross-origin, where CORS killed it. Decode the two scheme
+     * prefixes before the rewriter runs; every other escape is left alone. */
+    name: "escaped urls in documents",
+    from: "let i=await c.text();",
+    to: 'let i=(await c.text()).split("https:\\\\/\\\\/").join("https://").split("http:\\\\/\\\\/").join("http://");',
+  },
 ];
 
 /* The transport host is appended to the proxy client. The guard goes in front

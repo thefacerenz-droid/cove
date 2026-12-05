@@ -1,6 +1,6 @@
 /* Cove - root service worker. Only proxy traffic is intercepted. */
-importScripts("/uv/uv.bundle.js?v=41");
-importScripts("/uv/uv.config.js?v=46");
+importScripts("/uv/uv.bundle.js?v=42");
+importScripts("/uv/uv.config.js?v=51");
 importScripts(__uv$config.sw);
 
 const uv = new UVServiceWorker();
@@ -42,7 +42,7 @@ self.addEventListener("message", async (event) => {
  * reload can be answered without crossing the tunnel, and so the namespace can
  * be dropped whole when the cache format changes.
  */
-const CACHE_NAME = "cove-assets-v37";
+const CACHE_NAME = "cove-assets-v40";
 const ASSET_TYPES = new Set([
   "style",
   "script",
